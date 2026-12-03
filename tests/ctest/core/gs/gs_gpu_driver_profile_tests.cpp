@@ -543,20 +543,41 @@ TEST(GSGpuDriverProfile, OnlyTurnipKeepsOneSamplingCallPerRun)
 
 // ---------------------------------------------------------------------------------------------
 // The Adreno 650 under Turnip stalls when a run draw samples many textures through the filtered sampler; there the run
-// program fetches single-level textures. Measured only there: the 613 and the 722 under Turnip did not stall, so they
-// keep the sampler, as does every other driver.
+// program fetches single-level textures. The 613 and the 722 under Turnip did not stall, so they keep the sampler. The
+// other Adreno 6xx parts under Turnip fetch too: their GPU-loss rate rose with the run draws, and they run the 650's
+// driver paths. Every other driver keeps the sampler.
 
-TEST(GSGpuDriverProfile, OnlyTurnipOnTheAdreno650FetchesInRuns)
+TEST(GSGpuDriverProfile, TurnipOnAdreno6xxExceptThe613FetchesInRuns)
 {
 	const auto fetches = [](const GpuProfileSelection& sel) { return sel.driver.HasBug(DriverBug::StallsOnFilteredRunSampling); };
-	EXPECT_TRUE(fetches(ResolveAdrenoVK("Adreno (TM) 650", kTurnipDriverId, "turnip", PackVulkanVersion(26, 1, 2))));
-	EXPECT_TRUE(fetches(ResolveAdrenoVK("Turnip Adreno (TM) 650", kTurnipDriverId, "turnip", PackVulkanVersion(26, 3, 0))));
-	EXPECT_FALSE(fetches(ResolveAdrenoVK("Adreno (TM) 613", kTurnipDriverId, "turnip", PackVulkanVersion(26, 1, 2))));
-	EXPECT_FALSE(fetches(ResolveAdrenoVK("Adreno (TM) 660", kTurnipDriverId, "turnip", PackVulkanVersion(26, 1, 2))));
-	EXPECT_FALSE(fetches(ResolveAdrenoVK("Adreno (TM) 722", kTurnipDriverId, "turnip", PackVulkanVersion(26, 1, 2))));
-	EXPECT_FALSE(fetches(ResolveAdrenoVK("Adreno (TM) 740", kTurnipDriverId, "turnip", PackVulkanVersion(26, 2, 99))));
-	EXPECT_FALSE(fetches(
-		ResolveAdrenoVK("Adreno (TM) 650", kQualcommProprietaryDriverId, "Qualcomm", 0x801EA000u)));
+	const auto turnip = [](const char* name, u32 major = 26, u32 minor = 1, u32 patch = 2) {
+		return ResolveAdrenoVK(name, kTurnipDriverId, "turnip", PackVulkanVersion(major, minor, patch));
+	};
+
+	// The measured part, then every other 6xx model the tables name. 612 and 615 sit either side of the 613, 695 is
+	// the top of the table.
+	EXPECT_TRUE(fetches(turnip("Adreno (TM) 650")));
+	EXPECT_TRUE(fetches(turnip("Turnip Adreno (TM) 650", 26, 3, 0)));
+	for (const char* name : {"Adreno (TM) 605", "Adreno (TM) 610", "Adreno (TM) 612", "Adreno (TM) 615", "Adreno (TM) 616",
+			 "Adreno (TM) 618", "Adreno (TM) 619", "Adreno (TM) 620", "Adreno (TM) 630", "Adreno (TM) 640",
+			 "Adreno (TM) 642", "Adreno (TM) 643", "Adreno (TM) 644", "Adreno (TM) 660", "Adreno (TM) 675",
+			 "Adreno (TM) 680", "Adreno (TM) 685", "Adreno (TM) 690", "Adreno (TM) 695"})
+	{
+		EXPECT_TRUE(fetches(turnip(name))) << name;
+	}
+
+	// The 613 ran clean, and the 7xx and 8xx parts are not 6xx.
+	for (const char* name : {"Adreno (TM) 613", "Adreno (TM) 702", "Adreno (TM) 722", "Adreno (TM) 740", "Adreno (TM) 750",
+			 "Adreno (TM) 830"})
+	{
+		EXPECT_FALSE(fetches(turnip(name, 26, 2, 99))) << name;
+	}
+
+	// The stock Qualcomm driver and the Mali drivers keep the sampler.
+	for (const char* name : {"Adreno (TM) 610", "Adreno (TM) 640", "Adreno (TM) 650", "Adreno (TM) 660"})
+	{
+		EXPECT_FALSE(fetches(ResolveAdrenoVK(name, kQualcommProprietaryDriverId, "Qualcomm", 0x801EA000u))) << name;
+	}
 	EXPECT_FALSE(fetches(ResolveMaliVK("Mali-G615 MC6", PackVulkanVersion(44, 1, 0))));
 	EXPECT_FALSE(fetches(ResolveMaliVK("Mali-G57 MC2", PackVulkanVersion(44, 1, 0))));
 }
@@ -1081,8 +1102,8 @@ TEST(GSGpuDriverProfile, TheOrderingClaimDoesNotReachTheOpenGLPath)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The a7xx preference: Turnip on an Adreno 7xx belongs on the declared feedback loop with the
-// per-draw barriers KEPT.
+// The barrier-kept preference: Turnip on an Adreno 7xx or 8xx belongs on the declared feedback loop
+// with the per-draw barriers KEPT.
 //
 // Unlike the ordering fact above, this one needs no build tag. It is a fact about the PART, not
 // about a build: on an a740 both our pack build and upstream main draw the declared-with-barriers
@@ -1118,6 +1139,59 @@ TEST(GSGpuDriverProfile, StockTurnipOnAdreno7xxPrefersTheDeclaredLoopWithBarrier
 		// And no tag, so no ordering claim. Being on the declared road is not being ordered.
 		EXPECT_FALSE(OrdersDeclaredLoop(sel)) << device_name;
 	}
+}
+
+// The Adreno 830 (Snapdragon 8 Elite) is the one 8xx part this was run on; the rule covers every 8xx
+// part, listed in the table or not. Stock Turnip with no tag earns it, as on the 7xx parts, and claims
+// no ordering: the ordering fix has no 8xx build.
+TEST(GSGpuDriverProfile, StockTurnipOnAdreno8xxPrefersTheDeclaredLoopWithBarriers)
+{
+	// "830v1" is the name Turnip reports on the 830.
+	for (const char* device_name : {"Adreno (TM) 830", "Adreno (TM) 830v1", "Turnip Adreno (TM) 830",
+			 "Adreno (TM) 840", "Adreno (TM) 825", "Adreno (TM) 829", "Adreno (TM) 810", "Adreno (TM) 850"})
+	{
+		const GpuProfileSelection sel = ResolveTurnipVK(device_name, kStockTurnipDriverInfo);
+		EXPECT_EQ(sel.gpu.architecture, MobileGpuArchitecture::Adreno8xx) << device_name;
+		EXPECT_EQ(sel.driver.driver, MobileGpuDriver::MesaTurnip) << device_name;
+		EXPECT_TRUE(PrefersDeclaredLoopWithBarriers(sel)) << device_name;
+		EXPECT_FALSE(OrdersDeclaredLoop(sel)) << device_name;
+		EXPECT_FALSE(sel.driver.declared_loop_orders_overlap_on_request) << device_name;
+		// The workaround stays set; the road policy is where the preference outranks it.
+		EXPECT_TRUE(sel.driver.UsesWorkaround(DriverWorkaround::UseRenderTargetCopyForFeedback)) << device_name;
+	}
+}
+
+// The Qualcomm driver is not on this road on any part, 8xx included.
+TEST(GSGpuDriverProfile, TheQualcommDriverOnAdreno8xxGetsNoPreference)
+{
+	for (const char* device_name : {"Adreno (TM) 830", "Adreno (TM) 840"})
+	{
+		for (const char* driver_info : {kStockTurnipDriverInfo, kFixedTurnipDriverInfo})
+		{
+			const GpuProfileSelection sel = ResolveAdrenoVKWithInfo(device_name, kQualcommProprietaryDriverId,
+				"Qualcomm", PackVulkanVersion(512, 800, 46), driver_info);
+			EXPECT_EQ(sel.gpu.architecture, MobileGpuArchitecture::Adreno8xx) << device_name;
+			EXPECT_EQ(sel.driver.driver, MobileGpuDriver::QualcommProprietary) << device_name;
+			EXPECT_FALSE(PrefersDeclaredLoopWithBarriers(sel)) << device_name << " " << driver_info;
+			EXPECT_FALSE(OrdersDeclaredLoop(sel)) << device_name << " " << driver_info;
+			EXPECT_TRUE(TakesTheRenderTargetCopyPath(sel)) << device_name << " " << driver_info;
+		}
+	}
+}
+
+// The declaration is a Vulkan pipeline flag and an image layout, so freedreno on an 8xx part under
+// OpenGL never takes it.
+TEST(GSGpuDriverProfile, TheAdreno8xxPreferenceDoesNotReachTheOpenGLPath)
+{
+	MobileDriverContext context;
+	context.api = MobileGpuApi::OpenGL;
+	context.driver_name = "Turnip Adreno (TM) 830";
+	context.api_version_string = "OpenGL ES 3.2 Mesa 27.0.0";
+
+	const GpuProfileSelection sel =
+		GpuProfileDetector::Resolve("auto", "freedreno", "Adreno (TM) 830", context);
+	EXPECT_EQ(sel.gpu.architecture, MobileGpuArchitecture::Adreno8xx);
+	EXPECT_FALSE(PrefersDeclaredLoopWithBarriers(sel));
 }
 
 // Only the 730 and up, and the 722. The a740 is the one part this was measured on. The table files
@@ -1240,6 +1314,30 @@ TEST(GSGpuDriverProfile, AGeneration2TurnipOnAdreno702To725MakesNoOrderingClaim)
 		const GpuProfileSelection sel = ResolveTurnipVK(device_name, kGen2TurnipDriverInfo);
 		EXPECT_EQ(sel.driver.declared_loop_fix_generation, 2u) << device_name;
 		EXPECT_FALSE(OrdersDeclaredLoop(sel)) << device_name;
+	}
+}
+
+namespace
+{
+	// The build the 830 was run on.
+	constexpr const char* kAxfl3TurnipDriverInfo = "Mesa 27.0.0-devel (git-axfl3-004)";
+}
+
+// A tag of any generation leaves an 8xx part where stock Turnip puts it. The ordering claim needs the a7xx
+// half of the fix, which is a generation-2 change to a7xx code, so no generation earns it on an 8xx part;
+// the preference holds for each.
+TEST(GSGpuDriverProfile, ATaggedTurnipOnAdreno8xxGetsThePreferenceAndNotTheOrderingClaim)
+{
+	for (const char* driver_info : {kFixedTurnipDriverInfo, kGen2TurnipDriverInfo, kAxfl3TurnipDriverInfo})
+	{
+		for (const char* device_name : {"Adreno (TM) 830v1", "Adreno (TM) 840"})
+		{
+			const GpuProfileSelection sel = ResolveTurnipVK(device_name, driver_info);
+			EXPECT_GE(sel.driver.declared_loop_fix_generation, 1u) << device_name << " " << driver_info;
+			EXPECT_TRUE(PrefersDeclaredLoopWithBarriers(sel)) << device_name << " " << driver_info;
+			EXPECT_FALSE(OrdersDeclaredLoop(sel)) << device_name << " " << driver_info;
+			EXPECT_FALSE(sel.driver.declared_loop_orders_overlap_on_request) << device_name << " " << driver_info;
+		}
 	}
 }
 
