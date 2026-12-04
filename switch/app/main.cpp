@@ -300,11 +300,13 @@ namespace
 	}
 
 	// The launcher runs next in this process. On the Switch 2 the exit cleanup stops the threads nobody joined and
-	// releases the HOME lock, then drako3d's GPU client goes, and _Exit skips the static destructors (see
-	// __wrap_atexit); the Switch releases the HOME lock and ends as main returning would.
+	// releases the HOME lock, then drako3d's GPU client goes (see __wrap_atexit); the Switch releases the HOME lock.
+	// Both end with _Exit: std::exit's static destructors crashed the Switch's exit.
 	[[noreturn]] void ExitCore(int status)
 	{
 		Horizon::ShutdownNetwork();
+		// (_Exit leaves stdio buffers unwritten, and the Switch writes the log every 2 s)
+		Log::SetFileOutputLevel(LOGLEVEL_NONE, std::string());
 		// (_Exit skips the atexit handler that closes crash.txt and boot.txt)
 		HorizonException::Shutdown();
 #ifdef __SWITCH2__
@@ -312,11 +314,10 @@ namespace
 		nx2ExitCleanupNow();
 		if (void (*release)(void) = std::exchange(s_drako3d_atexit, nullptr))
 			release();
-		std::_Exit(status);
 #else
 		appletUnlockExit();
-		std::exit(status);
 #endif
+		std::_Exit(status);
 	}
 
 	// A core that cannot start: back to the launcher, which shows the reason.
