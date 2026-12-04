@@ -45,6 +45,7 @@
 #include "nx2_platform.h"
 #else
 #include <usbhsfs.h>
+#include "forwarder.h"
 #endif
 
 // SDL uses Xbox button names.
@@ -81,6 +82,8 @@ static const char *LAUNCHER_NRO= "sdmc:/switch/armsx2-nx2.nro";
 // (one SD card serves both consoles: the Switch's cores have a folder of their own)
 static const char *EMU_HOST_DIR= "sdmc:/switch/armsx2-nx/.emu-switch";
 static const char *LAUNCHER_NRO= "sdmc:/switch/armsx2-nx.nro";
+// The HOME Menu forwarder's config (forwarder.cpp)
+static const char *FORWARDERS_DIR= "sdmc:/switch/armsx2-nx/forwarders";
 #endif
 static std::string g_launcherNroPath = LAUNCHER_NRO;
 
@@ -6326,6 +6329,102 @@ static int startupFailure(const char *message) {
   return 1;
 }
 
+// Exiting goes back to the HOME Menu when the Switch's forwarder started the launcher: its loader names itself in the
+// loader info (fwd/main.c).
+static bool startedFromForwarder() {
+#ifdef __SWITCH2__
+  return false;
+#else
+  const char *info=envGetLoaderInfo();
+  return info&&envGetLoaderInfoSize()>=10&&!memcmp(info,"ARMSX2-nx ",10);
+#endif
+}
+
+#ifndef __SWITCH2__
+// Started from the album applet (no game): too little memory for the cores, so the launcher only offers its HOME Menu
+// forwarder, which runs it as an application with all four CPU cores.
+static bool isAppletMode() {
+  const AppletType type=appletGetAppletType();
+  return type!=AppletType_Application&&type!=AppletType_SystemApplication;
+}
+
+static void runAppletInstaller() {
+  enum class State { Ready,Installed,Failed };
+  State state=State::Ready;
+  std::string error;
+  setLauncherLanguage("system");
+  beginScreenFx();
+  while(beginUiFrame()){
+    const int panelWidth=std::min(SW-120,980),panelHeight=std::min(SH-140,500);
+    const int panelX=(SW-panelWidth)/2,panelY=(SH-panelHeight)/2+16;
+    const int buttonWidth=std::min(700,panelWidth-100),buttonHeight=86;
+    const int buttonX=(SW-buttonWidth)/2,buttonY=panelY+panelHeight-buttonHeight-46;
+    const auto install=[&]{
+      char message[512]{}; bool installed=false;
+      const std::string launcherNro=resolveLauncherPath(g_launcherNroPath.c_str());
+      runBusyTask("Installing HOME Menu shortcut...","ARMSX2-nx",
+                  [&]{ installed=forwarder_create_launcher(launcherNro,message,sizeof(message)); });
+      state=installed?State::Installed:State::Failed;
+      error=installed?std::string{}:(message[0]?message:"Unknown installation error");
+      launcherLog("HOME Menu forwarder for %s: %s",launcherNro.c_str(),installed?"installed":error.c_str());
+      beginScreenFx();
+    };
+    SDL_Event event;
+    while(pollUiEvent(event)){
+      pumpStick(event);
+      int tx=0,ty=0; const TouchKind touch=touchFeed(event,&tx,&ty);
+      const bool touched=touch==TOUCH_TAP&&tx>=buttonX&&tx<buttonX+buttonWidth&&ty>=buttonY&&ty<buttonY+buttonHeight;
+      const bool confirm=event.type==SDL_CONTROLLERBUTTONDOWN&&event.cbutton.button==BTN_CONFIRM;
+      // Once installed, A (the footer's Exit) leaves.
+      if(confirm&&state==State::Installed) return;
+      if(confirm||touched){
+        if(state!=State::Installed) install();
+      } else if(event.type==SDL_CONTROLLERBUTTONDOWN&&event.cbutton.button==BTN_CANCEL) return;
+    }
+    clearUiBackground();
+    drawLocalizedHeader("Applet mode installer",nullptr);
+    glassPanel(panelX,panelY,panelWidth,panelHeight);
+    const int textWidth=panelWidth-100;
+    SDL_Rect clip={panelX+40,panelY+30,panelWidth-80,buttonY-panelY-52};
+    SDL_RenderSetClipRect(g_ren,&clip);
+    if(state==State::Installed){
+      drawWrappedCentered(g_font,SW/2,panelY+48,textWidth,40,2,tr("ARMSX2-nx was installed on the HOME Menu."),COL_VAL);
+      drawWrappedCentered(g_font_sm,SW/2,panelY+128,textWidth,32,4,tr("You can close this installer and launch ARMSX2-nx from HOME."),COL_TXT);
+    } else if(state==State::Failed){
+      drawWrappedCentered(g_font,SW/2,panelY+46,textWidth,40,2,tr("Installation failed"),(SDL_Color){255,155,155,255});
+      drawWrappedCentered(g_font_sm,SW/2,panelY+118,textWidth,30,5,error.c_str(),COL_TXT);
+    } else {
+      drawWrappedCentered(g_font,SW/2,panelY+42,textWidth,40,2,tr("ARMSX2-nx is running in applet mode."),COL_VAL);
+      drawWrappedCentered(g_font_sm,SW/2,panelY+112,textWidth,31,3,tr("Applet mode has limited memory and is not suitable for emulation."),COL_TXT);
+      drawWrappedCentered(g_font_sm,SW/2,panelY+178,textWidth,30,4,tr("Install a HOME Menu shortcut to run ARMSX2-nx with full memory and normal performance."),COL_DIM);
+    }
+    SDL_RenderSetClipRect(g_ren,nullptr);
+    const bool installed=state==State::Installed,failed=state==State::Failed;
+    roundedPanel(buttonX,buttonY,buttonWidth,buttonHeight,
+      installed?SDL_Color{30,92,58,255}:failed?SDL_Color{105,48,48,255}:COL_FOCUS,
+      installed?SDL_Color{100,225,145,255}:failed?SDL_Color{235,125,125,255}:COL_SEL,6);
+    const char *label=installed?tr("Installed"):(failed?tr("Try again"):tr("Install ARMSX2-nx to HOME Menu"));
+    // Translated labels overrun the English width: smaller sizes, then two lines.
+    const int labelRoom=buttonWidth-48;
+    const SDL_Color labelColor=installed?(SDL_Color){190,255,215,255}:COL_VAL;
+    TTF_Font *font=textW(g_font_big,label)<=labelRoom?g_font_big:
+                   (textW(g_font,label)<=labelRoom?g_font:g_font_sm);
+    if(textW(font,label)<=labelRoom){
+      drawTextC(font,SW/2,buttonY+(buttonHeight-fontHeight(font))/2,label,labelColor);
+    } else {
+      const int lineHeight=fontHeight(g_font_sm)+4;
+      drawWrappedCentered(g_font_sm,SW/2,buttonY+(buttonHeight-lineHeight*2)/2,
+                          labelRoom,lineHeight,2,label,labelColor);
+    }
+
+    drawSettingsFooter(installed?"A  Exit":
+                       failed?"A  Try again       B  Exit":"A  Install       B  Exit",
+                       panelY+panelHeight-18);
+    drawFadeIn(); SDL_RenderPresent(g_ren); waitForNextFrame();
+  }
+}
+#endif
+
 int main(int argc, char **argv){
 #ifdef __SWITCH2__
   // 1920x1080 at 120 Hz handheld, the TV's resolution docked (switch/nx2/nx2_platform.h).
@@ -6347,9 +6446,13 @@ int main(int argc, char **argv){
   // Mesa needs a usable device and a new GSV root before SDL opens EGL.
   nx2MesaGpuRecover();
 #else
-  // (in the background: the drives are listed once mounted, and a library folder on one waits for it)
-  initializeUsbStorage();
-  launcherLog("USB storage %s",g_usbReady?"ready":"unavailable");
+  const bool appletMode=isAppletMode();
+  if(appletMode) launcherLog("applet mode: HOME Menu forwarder installer");
+  else {
+    // (in the background: the drives are listed once mounted, and a library folder on one waits for it)
+    initializeUsbStorage();
+    launcherLog("USB storage %s",g_usbReady?"ready":"unavailable");
+  }
 #endif
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,"linear");
@@ -6390,6 +6493,17 @@ int main(int argc, char **argv){
   if(!reloadLauncherFonts())
     return startupFailure("Could not load the system font.");
   makeGlyphs();
+
+#ifndef __SWITCH2__
+  if(appletMode){
+    const char *directories[]={"sdmc:/switch",DATA_DIR,FORWARDERS_DIR};
+    for(const char *directory:directories) (void)ensureDirectory(directory);
+    runAppletInstaller();
+    cleanupLauncher();
+    closeLauncherLog();
+    return 0;
+  }
+#endif
 
   g_griddbReady=griddb_global_init();
   if(!g_griddbReady&&R_SUCCEEDED(socketInitializeDefault())) g_storageSocketReady=true;
@@ -6642,7 +6756,8 @@ libraryLoop:
         case BTN_CANCEL:
           if(g_libraryHeaderFocused) g_libraryHeaderFocused=false;
           else if(confirmBox(tr("Exit ARMSX2-nx?"),
-                              {tr("Active scans and network operations will be cancelled safely."),tr("Return to the Homebrew Menu?")})){
+                              {tr("Active scans and network operations will be cancelled safely."),
+                               tr(startedFromForwarder()?"Return to the HOME Menu?":"Return to the Homebrew Menu?")})){
             userExit=true; running=false;
           }
           break;

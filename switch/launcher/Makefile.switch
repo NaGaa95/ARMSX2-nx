@@ -7,7 +7,8 @@
 #        [LIBUSBHSFS_INCLUDE=<libusbhsfs/include>] [LIBUSBHSFS_LIB=<liblibusbhsfs.a>]
 #
 # The cores (switch/build-switch.sh deko3d, vulkan and opengl) travel in the NRO's romfs (emu/), with their SHA-256
-# for the launcher's copy on the SD card: switch/build-switch-all.sh builds the three, then this.
+# for the launcher's copy on the SD card: switch/build-switch-all.sh builds the three, then this. So does the HOME Menu
+# forwarder that the applet mode installer packs (fwd/, forwarder.cpp): its loader and NACP (fwd/), and the icon.
 .SUFFIXES:
 .DEFAULT_GOAL := all
 
@@ -123,17 +124,26 @@ $(error "No libusbhsfs ($(LIBUSBHSFS_LIB)): build the Deko3D core first (switch/
 endif
 STATIC_ROMFS	:=	$(patsubst romfs/%,$(ROMFS)/%,$(shell find romfs -type f))
 STAGED_CORES	:=	$(foreach core,$(CORES),$(ROMFS)/emu/$(notdir $(core)))
-STAGED_ROMFS	:=	$(STATIC_ROMFS) $(STAGED_CORES) $(STAGED_CORES:.nro=.sha256)
+STAGED_ROMFS	:=	$(STATIC_ROMFS) $(STAGED_CORES) $(STAGED_CORES:.nro=.sha256) $(ROMFS)/forwarder-icon.jpg
+FORWARDER_ROMFS	:=	$(ROMFS)/fwd/hbl.nso $(ROMFS)/fwd/hbl.npdm $(ROMFS)/fwd/default.nacp
 
-.PHONY: $(BUILD) clean all
+.PHONY: $(BUILD) clean all forwarder-assets
 
 all: $(BUILD)
 
-$(BUILD): $(STAGED_ROMFS)
-	@rm -f $(filter-out $(STAGED_ROMFS),$(shell find $(ROMFS) -type f))
+$(BUILD): $(STAGED_ROMFS) forwarder-assets
+	@rm -f $(filter-out $(STAGED_ROMFS) $(FORWARDER_ROMFS),$(shell find $(ROMFS) -type f))
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile.switch
 
 $(ROMFS)/%: romfs/%
+	@mkdir -p $(@D)
+	@cp -f $< $@
+
+forwarder-assets:
+	@$(MAKE) --no-print-directory -C fwd OUT="$(CURDIR)/$(ROMFS)/fwd" OBJDIR="$(CURDIR)/$(BUILD)/fwd" \
+		NAME="$(APP_TITLE)" AUTHOR="$(APP_AUTHOR)" VERSION="$(APP_VERSION)"
+
+$(ROMFS)/forwarder-icon.jpg: $(ICON)
 	@mkdir -p $(@D)
 	@cp -f $< $@
 
