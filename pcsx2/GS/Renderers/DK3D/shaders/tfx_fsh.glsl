@@ -124,21 +124,19 @@ layout(std140, binding = 0) uniform cbSel
 	#define FOLD_SIMPLE_SAMPLE
 #endif
 
-// Render-target reads (software blend, fbmask, tex-is-fb, in-shader DATE, a masked alpha as the blend's C). The
-// hardware blend's colour adjustments read nothing back, so every variant keeps them.
+// Render-target reads (a software blend through Cd or Ad, fbmask, tex-is-fb, in-shader DATE, a masked alpha as the
+// blend's C). The blend itself and the hardware blend's colour adjustments read nothing back, so every variant keeps
+// them: a software blend of Cs, As, Af and 0 alone (Cs * As, alpha above 1.0) needs no target.
 #define sel_blend_hw ub_sel_blend_hw
+#define sel_blend_a ub_sel_blend_a
+#define sel_blend_b ub_sel_blend_b
+#define sel_blend_d ub_sel_blend_d
 #ifdef FOLD_RT_READ
-	const uint sel_blend_a = 0u;
-	const uint sel_blend_b = 0u;
-	const uint sel_blend_d = 0u;
 	const uint sel_a_masked = 0u;
 	const uint sel_tex_is_fb = 0u;
 	const uint sel_fbmask = 0u;
 	const uint sel_date = 0u;
 #else
-	#define sel_blend_a ub_sel_blend_a
-	#define sel_blend_b ub_sel_blend_b
-	#define sel_blend_d ub_sel_blend_d
 	#define sel_a_masked ub_sel_a_masked
 	#define sel_tex_is_fb ub_sel_tex_is_fb
 	#define sel_fbmask ub_sel_fbmask
@@ -247,7 +245,12 @@ layout(location = 0, index = 1) out vec4 o_col1;
 
 vec4 sample_from_rt()
 {
+#ifdef FOLD_RT_READ
+	// (these variants only get draws that never use the target's value)
+	return vec4(0.0f);
+#else
 	return texelFetch(RtSampler, ivec2(gl_FragCoord.xy), 0);
+#endif
 }
 
 // Raw source texel for channel/shuffle effects
@@ -713,7 +716,9 @@ void ps_blend(inout vec4 Color, inout vec4 As_rgba)
 			As_rgba.rgb = vec3(1.0f);
 		}
 
-		vec4 RT = sample_from_rt();
+		// (the target only when the blend takes Cd or Ad)
+		bool blend_reads_rt = (sel_blend_a == 1u || sel_blend_b == 1u || sel_blend_c == 1u || sel_blend_d == 1u);
+		vec4 RT = blend_reads_rt ? sample_from_rt() : vec4(0.0f);
 		float Ad = (sel_rta_correction != 0u) ? trunc(RT.a * 128.0f + 0.1f) / 128.0f
 											   : trunc(RT.a * 255.0f + 0.1f) / 128.0f;
 		vec3 Cd = trunc(RT.rgb * ((sel_colclip_hw != 0u) ? 65535.0f : 255.0f) + 0.1f);

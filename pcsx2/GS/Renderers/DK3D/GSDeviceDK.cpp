@@ -2294,13 +2294,14 @@ u32 GSDeviceDK::SelectTfxVariant(const GSHWDrawConfig& config)
 	if (extra_pass)
 		return TfxVariantUber;
 
+	// What reads the target: tex-is-fb, fbmask, in-shader DATE, a software blend through Cd or Ad, a masked alpha as the
+	// blend's C. The rest of the software blend (Cs * As with alpha above 1.0) and the hardware blend's adjustments read
+	// nothing back, and every variant keeps them.
 	if (ps.IsFeedbackLoopRT())
 		return TfxVariantUber;
 
-	// shader-side blend, fbmask, tex-is-fb, DATE and a masked alpha as the blend's C all read the target (the hardware
-	// blend's adjustments do not: every variant keeps them).
-	if (ps.blend_a || ps.blend_b || ps.blend_d || (ps.a_masked && ps.blend_c == 1) ||
-		ps.tex_is_fb || ps.fbmask || ps.date != 0)
+	// (DATE 1 and 2 write primitive ids, DATE 3 reads them)
+	if (ps.date != 0)
 		return TfxVariantUber;
 
 	if (special)
