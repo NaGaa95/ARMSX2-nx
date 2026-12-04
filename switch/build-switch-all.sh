@@ -4,7 +4,7 @@
 # MSYS2's bash.
 #
 # Usage: switch/build-switch-all.sh
-# Environment: BUILD_JOBS (all cores), ARMSX2_VERSION (1.0.0), RELEASE_DIR (build-switch-release), SKIP_CORES (1:
+# Environment: BUILD_JOBS (all cores), ARMSX2_VERSION (1.0.1), RELEASE_DIR (build-switch-release), SKIP_CORES (1:
 #              embed the cores already built in build-switch-deko3d, build-switch-vulkan and build-switch-opengl),
 #              LAUNCHER_MESA20_PACKAGE (devkitPro's switch-mesa 20.1.0 package, by default the one pacman cached),
 #              and ARMSX2_SWITCH_MESA_SDK_ZIP, UAM_ROOT and ARMSX2_LIBUSBHSFS_SOURCE (see switch/build-switch.sh).
@@ -16,7 +16,7 @@ export PATH="/usr/bin:/bin:${PATH:-}"
 export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export BUILD_JOBS="${BUILD_JOBS:-$(nproc)}"
-export ARMSX2_VERSION="${ARMSX2_VERSION:-1.0.0}"
+export ARMSX2_VERSION="${ARMSX2_VERSION:-1.0.1}"
 RELEASE_DIR="${RELEASE_DIR:-${ROOT}/build-switch-release}"
 case "${BUILD_JOBS}" in
 	''|*[!0-9]*|0) echo "BUILD_JOBS must be a positive integer" >&2; exit 2 ;;

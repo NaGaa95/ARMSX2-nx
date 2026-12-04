@@ -5,7 +5,7 @@
 # one GPU channel. Needs ounce-devkit (libounce, drako3d, uam2) in $DEVKITPRO; run it from MSYS2's bash.
 #
 # Usage: switch/build-switch2.sh drako3d|vulkan|opengl
-# Environment: BUILD_JOBS (all cores), ARMSX2_VERSION (1.0.0), SWITCH2_BUILD_DIR (build-switch2-<renderer>),
+# Environment: BUILD_JOBS (all cores), ARMSX2_VERSION (1.0.1), SWITCH2_BUILD_DIR (build-switch2-<renderer>),
 #              ARMSX2_SWITCH2_MESA_SDK_ZIP (mesa-nx's Switch 2 SDK zip: NVK, EGL and OpenGL, and uam2rt for frame
 #              generation).
 set -euo pipefail
@@ -21,7 +21,7 @@ case "${RENDERER}" in
 	*) echo "usage: $0 drako3d|vulkan|opengl" >&2; exit 2 ;;
 esac
 BUILD_JOBS="${BUILD_JOBS:-$(nproc)}"
-ARMSX2_VERSION="${ARMSX2_VERSION:-1.0.0}"
+ARMSX2_VERSION="${ARMSX2_VERSION:-1.0.1}"
 SWITCH2_BUILD_DIR="${SWITCH2_BUILD_DIR:-build-switch2-${RENDERER}}"
 case "${SWITCH2_BUILD_DIR}" in
 	/*) BUILD_PATH="${SWITCH2_BUILD_DIR}" ;;

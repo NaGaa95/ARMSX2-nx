@@ -6,7 +6,7 @@
 # (https://github.com/PalindromicBreadLoaf/uam, c0d76aa or later) next to this checkout; run it from MSYS2's bash.
 #
 # Usage: switch/build-switch.sh deko3d|vulkan|opengl
-# Environment: BUILD_JOBS (all cores), ARMSX2_VERSION (1.0.0), SWITCH_BUILD_DIR (build-switch-<renderer>),
+# Environment: BUILD_JOBS (all cores), ARMSX2_VERSION (1.0.1), SWITCH_BUILD_DIR (build-switch-<renderer>),
 #              ARMSX2_SWITCH_MESA_SDK_ZIP (mesa-nx's unified Switch SDK zip: NVK, EGL and OpenGL), UAM_ROOT (../uam),
 #              ARMSX2_LIBUSBHSFS_SOURCE (a checkout of the pinned libusbhsfs revision, instead of fetching it).
 set -euo pipefail
@@ -22,7 +22,7 @@ case "${RENDERER}" in
 	*) echo "usage: $0 deko3d|vulkan|opengl" >&2; exit 2 ;;
 esac
 BUILD_JOBS="${BUILD_JOBS:-$(nproc)}"
-ARMSX2_VERSION="${ARMSX2_VERSION:-1.0.0}"
+ARMSX2_VERSION="${ARMSX2_VERSION:-1.0.1}"
 SWITCH_BUILD_DIR="${SWITCH_BUILD_DIR:-build-switch-${RENDERER}}"
 case "${SWITCH_BUILD_DIR}" in
 	/*) BUILD_PATH="${SWITCH_BUILD_DIR}" ;;
