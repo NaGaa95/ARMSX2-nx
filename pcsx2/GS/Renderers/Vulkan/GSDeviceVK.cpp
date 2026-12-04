@@ -1421,8 +1421,12 @@ bool GSDeviceVK::CreateAllocator()
 	ci.device = m_device;
 	ci.instance = m_instance;
 
+	// (not on Horizon: NVK answers the budget with newlib's mallinfo(), which walks every free chunk of the heap, and VMA
+	// asks every frame and every few allocations, which took two thirds of the GS thread; VMA's own estimate is enough)
+#ifndef __SWITCH__
 	if (m_optional_extensions.vk_ext_memory_budget)
 		ci.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+#endif
 
 	// Limit usage of the DEVICE_LOCAL upload heap when we're using a debug device.
 	// On NVIDIA drivers, it results in frequently running out of device memory when trying to
