@@ -48,14 +48,19 @@ namespace
 		return true;
 	}
 
-	// lsfg-vk needs NVK_DEBUG=no_cbuf. NVK reads it at vkCreateInstance and applies it to every pipeline.
+	// lsfg-vk needs NVK_DEBUG=no_cbuf on the Switch 2. NVK reads it at vkCreateInstance and applies it to every
+	// pipeline, generated frames on or off: on the Switch, where lsfg-vk runs without it, it would only slow every game.
 	bool EnableNvkNoCbuf()
 	{
+#ifdef __SWITCH2__
 		const char* current = std::getenv("NVK_DEBUG");
 		if (current && std::strstr(current, "no_cbuf"))
 			return true;
 		const std::string value = current && *current ? std::string(current) + ",no_cbuf" : "no_cbuf";
 		return setenv("NVK_DEBUG", value.c_str(), 1) == 0;
+#else
+		return true;
+#endif
 	}
 
 	bool Enabled()
