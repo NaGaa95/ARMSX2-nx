@@ -15,6 +15,9 @@
 #include "common/SmallString.h"
 #include "common/Threading.h"
 #include "common/Timer.h"
+#ifdef __SWITCH__
+#include "common/Horizon/Horizon.h"
+#endif
 
 #include "SoundTouch.h"
 
@@ -163,6 +166,10 @@ private:
 	void Run()
 	{
 		Threading::SetNameOfCurrentThread("AudioStretch");
+#ifdef __SWITCH__
+		// (on core 3, below the audio output thread: the emulation threads keep their cores)
+		Horizon::PinCallingThreadToCore3(45);
+#endif
 		u32 empty_polls = 0;
 		for (;;)
 		{

@@ -47,7 +47,8 @@ namespace
 	{
 		const ThreadStart ts = *static_cast<ThreadStart*>(param);
 		delete static_cast<ThreadStart*>(param);
-		Horizon::ReserveCore3ForCallingThread();
+		// (PCSX2's own threads go back to the application cores in Threading::Thread::ThreadProc)
+		Horizon::RunCallingThreadInBackground();
 		if (const Thread* const self = threadGetSelf())
 		{
 			std::lock_guard lock(s_live_mutex);

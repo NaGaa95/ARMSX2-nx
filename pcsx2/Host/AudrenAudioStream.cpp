@@ -8,6 +8,7 @@
 
 #include "common/Console.h"
 #include "common/Error.h"
+#include "common/Horizon/Horizon.h"
 #include "common/Threading.h"
 
 #ifdef __SWITCH2__
@@ -75,6 +76,8 @@ void AudrenAudioStream::FillBuffer(s16* out)
 void AudrenAudioStream::ThreadEntry()
 {
 	Threading::SetNameOfCurrentThread("Audren");
+	// (on core 3 with the time stretch and input polling, off the emulation threads' cores)
+	Horizon::PinCallingThreadToCore3(43);
 	while (!m_quit.load(std::memory_order_relaxed))
 	{
 		s16* const buffer = switchAudrenAcquire(m_audren, 100'000'000ULL);

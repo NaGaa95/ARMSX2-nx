@@ -16,6 +16,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <pthread.h>
@@ -29,6 +30,14 @@ namespace
 {
 	std::mutex s_thread_handle_map_mutex;
 	std::unordered_map<void*, Handle> s_thread_handle_map;
+	// The priority a background thread had before RunCallingThreadInBackground lowered it (-1: not lowered).
+	thread_local s32 t_foreground_priority = -1;
+
+	void RestoreForegroundPriority()
+	{
+		if (t_foreground_priority >= 0)
+			svcSetThreadPriority(CUR_THREAD_HANDLE, std::exchange(t_foreground_priority, -1));
+	}
 
 	u64 GetThreadCPUTimeUS(void* native_handle)
 	{
@@ -86,6 +95,7 @@ u64 Horizon::GetApplicationCoreMask()
 
 void Horizon::ReserveCore3ForCallingThread()
 {
+	RestoreForegroundPriority();
 	const u64 mask = GetApplicationCoreMask();
 	if (!mask)
 		return;
@@ -103,10 +113,37 @@ void Horizon::ReserveCore3ForCallingThread()
 		Console.Warning("Switch: failed to restrict worker to application cores");
 }
 
-bool Horizon::PinCallingThreadToCore3()
+bool Horizon::PinCallingThreadToCore3(s32 priority)
 {
 	const u64 spare = GetSpareCoreMask();
-	return spare && R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, __builtin_ctzll(spare), spare));
+	if (!spare || R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, __builtin_ctzll(spare), spare)))
+		return false;
+	// (only once pinned: on the application cores it would outrank the emulation threads)
+	if (priority >= 0 && R_SUCCEEDED(svcSetThreadPriority(CUR_THREAD_HANDLE, priority)))
+		t_foreground_priority = -1;
+	else
+		RestoreForegroundPriority();
+	return true;
+}
+
+void Horizon::RunCallingThreadInBackground()
+{
+	const u64 spare = GetSpareCoreMask();
+	const u64 application = GetApplicationCoreMask();
+	u64 priorities = 0;
+	s32 current = 0;
+	if (!spare || !application || R_FAILED(svcGetInfo(&priorities, InfoType_PriorityMask, CUR_PROCESS_HANDLE, 0)) ||
+		!priorities || R_FAILED(svcGetThreadPriority(&current, CUR_THREAD_HANDLE)) ||
+		R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, __builtin_ctzll(spare), application | spare)))
+	{
+		ReserveCore3ForCallingThread();
+		return;
+	}
+	// The process's lowest priority: the emulation threads always preempt it, and it runs in the spare core's idle time
+	// (it starts there; the scheduler moves it to an application core that falls idle).
+	const s32 lowest = 63 - __builtin_clzll(priorities);
+	if (lowest > current && R_SUCCEEDED(svcSetThreadPriority(CUR_THREAD_HANDLE, lowest)))
+		t_foreground_priority = current;
 }
 
 __forceinline void Threading::Timeslice()

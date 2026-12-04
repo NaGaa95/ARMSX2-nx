@@ -88,6 +88,8 @@ void AudoutAudioStream::FillBuffer(AudioOutBuffer& buf)
 
 void AudoutAudioStream::ThreadEntry()
 {
+	// (on core 3 with the time stretch and input polling, off the emulation threads' cores)
+	Horizon::PinCallingThreadToCore3(43);
 	for (AudioOutBuffer& buf : m_buffers)
 	{
 		FillBuffer(buf);

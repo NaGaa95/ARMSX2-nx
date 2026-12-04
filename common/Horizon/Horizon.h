@@ -18,8 +18,14 @@ namespace Horizon
 	u64 GetSpareCoreMask();
 	// The cores general threads run on: every core of the process but the spare one.
 	u64 GetApplicationCoreMask();
+	// Keeps the calling thread on the application cores, at its normal priority.
 	void ReserveCore3ForCallingThread();
-	bool PinCallingThreadToCore3();
+	// Moves the calling thread to the spare core, at this priority when one is given (0 highest, 63 lowest), else at
+	// its normal one. The threads there each take their own priority: Horizon never preempts between equal ones.
+	bool PinCallingThreadToCore3(s32 priority = -1);
+	// A helper thread: every core including the spare one, below every emulation thread. Without a spare core (an
+	// applet), as ReserveCore3ForCallingThread.
+	void RunCallingThreadInBackground();
 
 	// Lazily brings up the BSD socket
 	bool EnsureNetworkInitialized();

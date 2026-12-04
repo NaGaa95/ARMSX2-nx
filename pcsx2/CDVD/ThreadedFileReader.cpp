@@ -10,6 +10,9 @@
 #include "common/ProgressCallback.h"
 #include "common/SmallString.h"
 #include "common/Threading.h"
+#ifdef __SWITCH__
+#include "common/Horizon/Horizon.h"
+#endif
 
 #include <cstring>
 
@@ -56,6 +59,10 @@ size_t ThreadedFileReader::CopyBlocks(void* dst, const void* src, size_t size) c
 void ThreadedFileReader::Loop()
 {
 	Threading::SetNameOfCurrentThread("ISO Decompress");
+#ifdef __SWITCH__
+	// (CHD/CSO decompression on core 3, below audio and input, off the emulation threads' cores)
+	Horizon::PinCallingThreadToCore3(46);
+#endif
 
 	std::unique_lock<std::mutex> lock(m_mtx);
 

@@ -7,6 +7,9 @@
 #include "common/boost_spsc_queue.hpp"
 #include "common/Assertions.h"
 #include "common/Threading.h"
+#ifdef __SWITCH__
+#include "common/Horizon/Horizon.h"
+#endif
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -27,6 +30,10 @@ private:
 
 	void ThreadProc()
 	{
+#ifdef __SWITCH__
+		// (rasterizer workers: the normal priority a new std::thread does not get on the Switch)
+		Horizon::ReserveCore3ForCallingThread();
+#endif
 		if (m_startup)
 			m_startup();
 

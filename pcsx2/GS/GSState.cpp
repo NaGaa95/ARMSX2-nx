@@ -19,6 +19,7 @@
 #include "common/StringUtil.h"
 #ifdef __SWITCH__
 #include "MTGS.h"
+#include "common/Horizon/Horizon.h"
 
 #ifdef __SWITCH__
 #include "Horizon/HorizonProfiler.h"
@@ -950,6 +951,10 @@ void GSState::BackThreadLoop()
 {
 	Threading::SetNameOfCurrentThread("GS Back");
 	FPControlRegister::SetCurrent(FPControlRegister::GetDefault());
+#ifdef __SWITCH__
+	// (an emulation thread: back to the normal priority a new std::thread does not get on the Switch)
+	Horizon::ReserveCore3ForCallingThread();
+#endif
 
 	Threading::ThreadHandle handle(Threading::ThreadHandle::GetForCallingThread());
 
