@@ -538,6 +538,40 @@ static void expandClampingModes(Store &effective) {
   }
 }
 
+// The CPU cores this process may use: a status row of the launcher's own on the Emulation page, after CPU Boost. On the
+// Switch, the HOME Menu forwarder's NPDM grants all four; the album applet leaves core 3 to the system.
+static constexpr char CPU_CORES_KEY[] = "cpu-cores";
+#ifdef __SWITCH2__
+static constexpr int CPU_CORES_TOTAL = 6;
+static int allowedCpuCores() { return nx2CoreCount(); }
+#else
+static constexpr int CPU_CORES_TOTAL = 4;
+static int allowedCpuCores() {
+  u64 mask=0;
+  if(R_FAILED(svcGetInfo(&mask,InfoType_CoreMask,CUR_PROCESS_HANDLE,0))) return 3;
+  const int cores=__builtin_popcountll(mask&0xF);
+  return cores?cores:3;
+}
+#endif
+static bool isCpuCoresRow(const Opt &option) { return option.key&&!strcmp(option.key,CPU_CORES_KEY); }
+
+static constexpr auto S_emuWithCores=[]{
+  constexpr Opt cores{"Allowed CPU cores",CPU_CORES_KEY,OT_STATUS,nullptr,0,0,0,0,nullptr,0,nullptr,nullptr,1,nullptr,false};
+#ifdef __SWITCH2__
+  constexpr std::size_t at=1;
+#else
+  constexpr std::size_t at=0;
+#endif
+  std::array<Opt,std::size(S_emu)+1> options{};
+  for(std::size_t i=0,j=0;i<options.size();++i) options[i]=i==at?cores:S_emu[j++];
+  return options;
+}();
+
+// A settings page as the launcher shows it: the shared table's, with the launcher's rows.
+static Screen launcherScreen(int screen) {
+  return screen==SCR_EMU?MakeScreen(g_screens[screen].title,S_emuWithCores):g_screens[screen];
+}
+
 struct SettingHelpEntry {
   const char *key;
   const char *kind;
@@ -551,6 +585,11 @@ static const SettingHelpEntry SETTING_HELP[] = {
   {CPU_BOOST_KEY, "Console clocks", "Keeps CPU boost active throughout the game. It raises the CPU clock and lowers the GPU clock. The quick menu can change it for the current session."},
   {GAMESHARE_SWAP_KEY, "GameShare",
    "Press Minus on a game to play it with another Nintendo Switch or Switch 2 console. Chooses which controller the other console plays: controller 2, or controller 1 while this console's controller becomes controller 2. The quick menu of either console can change it during play."},
+  {CPU_CORES_KEY, "Performance",
+   "How many of the Switch 2's six CPU cores this process may use. With all six, ARMSX2 keeps audio output, audio time-stretching, input polling and disc decompression on the last core, off the EE, VU and GS cores, and lets helper threads use its idle time."},
+#else
+  {CPU_CORES_KEY, "Performance",
+   "How many of the Switch's four CPU cores this process may use. With four, ARMSX2 keeps audio output, audio time-stretching, input polling and disc decompression on core 3, off the EE, VU and GS cores, and lets helper threads use its idle time. The HOME Menu shortcut runs on all four."},
 #endif
   {AUDIO_BACKEND_KEY, "Audio backend",
    "audren plays the sound through the console's audio renderer, which resamples and mixes it on the audio DSP. audout is the older output that the CPU feeds directly; use it if a game has no sound or crackles with audren."},
@@ -3434,6 +3473,11 @@ static bool lsfgDllInstalled() {
   return installed;
 }
 
+// A status row's verdict: green when the console is set up as intended.
+static bool statusRowOk(const Opt &o) {
+  return isCpuCoresRow(o)?allowedCpuCores()>=CPU_CORES_TOTAL:lsfgDllInstalled();
+}
+
 static bool optEnabled(const Opt &o) {
   if(o.renderer&&strcmp(iniGet(RENDERER_KEY,"18"),o.renderer)!=0) return false;
   // Frame generation's own settings wait for the DLL.
@@ -3463,7 +3507,10 @@ static void optValue(const Opt &o, char *out, int n) {
     snprintf(out,n,"%g%s",value,o.suffix?o.suffix:"");
   }
   else if (o.type==OT_SUBMENU) snprintf(out,n,">");
-  else if (o.type==OT_STATUS) snprintf(out,n,"%s",tr(lsfgDllInstalled()?"Installed":"Missing"));
+  else if (o.type==OT_STATUS){
+    if(isCpuCoresRow(o)) snprintf(out,n,"%d / %d",allowedCpuCores(),CPU_CORES_TOTAL);
+    else snprintf(out,n,"%s",tr(lsfgDllInstalled()?"Installed":"Missing"));
+  }
   else if (o.type==OT_TEXT || o.type==OT_FILE) {
     const char *value=iniGet(o.key,o.def);
     const std::string label=o.type==OT_FILE?fileNameOf(value):value;
@@ -3506,7 +3553,7 @@ static void optAdjust(const Opt &o, int dir) {
 // The questions a footer asks about the currently selected row, so that a hint
 // appears only when its button really does something on this row.
 static bool canResetOption(const Opt &option) {
-  return option.key && option.type!=OT_SUBMENU && optEnabled(option);
+  return option.key && option.type!=OT_SUBMENU && option.type!=OT_STATUS && optEnabled(option);
 }
 // Left / Right only moves a value that optAdjust() knows how to move.
 static bool canAdjustOption(const Opt &option) {
@@ -3802,7 +3849,11 @@ static const char *settingsScreenDescription(int screen) {
     case SCR_AUDIO:
       return "Controls volume, synchronization, and buffering. Smaller buffers reduce audio delay but are less tolerant of uneven performance.";
     case SCR_EMU:
-      return "CPU Boost, CPU emulation, speed, manual game fixes, game patches and cheats. In game, L + R + Plus opens the quick menu.";
+#ifdef __SWITCH2__
+      return "CPU Boost, the allowed CPU cores, CPU emulation, speed, manual game fixes, game patches and cheats. In game, L + R + Plus opens the quick menu.";
+#else
+      return "The allowed CPU cores, CPU emulation, speed, manual game fixes, game patches and cheats. In game, L + R + Plus opens the quick menu.";
+#endif
     case SCR_CPU:
       return "EE and VU speed settings, threading, and automatic performance tuning.";
     case SCR_ADVANCED:
@@ -3888,7 +3939,7 @@ static void renderSettings(const Screen &S,int sel,int top,const char *ctx){
     SDL_Color lc = !en?(SDL_Color){92,98,110,255}:(cur?COL_VAL:COL_TXT);
     SDL_Color vc = !en?(SDL_Color){92,98,110,255}:(cur?COL_VAL:COL_DIM);
     if(S.opts[i].type==OT_STATUS)
-      vc=lsfgDllInstalled()?(SDL_Color){120,220,120,255}:(SDL_Color){235,125,115,255};
+      vc=statusRowOk(S.opts[i])?(SDL_Color){120,220,120,255}:(SDL_Color){235,125,115,255};
     char v[96]; optValue(S.opts[i],v,sizeof(v));
     drawSettingsRowText(tr(S.opts[i].label),v,slotY,colW,labelX,valX,cur,lc,vc,false,0,optionSwitch(S.opts[i],en));
   }
@@ -4015,7 +4066,7 @@ static void optChoosePopup(const Opt &o,const DropdownAnchor &anchor) {
 
 static int s_setSel[2][SCR_COUNT]{}, s_setTop[2][SCR_COUNT]{};
 static void runSettings(int scr, const char *ctx) {
-  Screen S=g_screens[scr];
+  Screen S=launcherScreen(scr);
   // CPU Boost is global only.
   if(g_active!=&g_global && isCpuBoostOption(S.opts[0])){
     ++S.opts;
