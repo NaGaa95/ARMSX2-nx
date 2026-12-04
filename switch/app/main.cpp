@@ -83,6 +83,12 @@ extern "C" int __wrap_atexit(void (*function)(void))
 		s_drako3d_atexit = function;
 	return __real_atexit(function);
 }
+#else
+// Handheld, libnx selects the 460.8 MHz GPU profile at startup (CPU 1020, memory 1600 MHz) instead of the system's
+// 307.2 MHz; docked is 768 MHz already.
+extern "C" {
+u32 __nx_applet_PerformanceConfiguration[2] = {0x92220007, 0};
+}
 #endif
 
 namespace
