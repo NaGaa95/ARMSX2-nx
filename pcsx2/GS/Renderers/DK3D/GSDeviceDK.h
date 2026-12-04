@@ -155,6 +155,8 @@ private:
 		DkGpuAddr* gpu_addr);
 	DkMemBlock AllocateFrameMemory(u32 size);
 	void ReserveImageDescriptors(u32 count);
+	// A new descriptor block: slot 0 and every fragment texture binding on the blank image (m_blank_descriptor).
+	void ResetImageSlots();
 	u32 PushImageDescriptor(const DkImageDescriptor& descriptor);
 	u32 PushImage(const GSTextureDK* tex);
 	// Draw tfx geometry, splitting barriers for feedback-loop reads.
@@ -333,6 +335,12 @@ private:
 	DkGpuAddr m_image_descriptor_set = 0;
 	DkGpuAddr m_sampler_descriptor_set = 0;
 	u32 m_next_image_slot = 0;
+	// A 1x1 image that never goes away. Until a frame writes them, the slots of a reused descriptor block and the
+	// texture bindings earlier commands left describe textures that may since have been freed: reading one after a
+	// pool purge unmapped its memory was a GPU page fault.
+	DkMemBlock m_blank_memblock = nullptr;
+	DkImage m_blank_image{};
+	DkImageDescriptor m_blank_descriptor{};
 
 	DkMemBlock m_vertex_memblock = nullptr;
 	u32 m_vertex_offset = 0;

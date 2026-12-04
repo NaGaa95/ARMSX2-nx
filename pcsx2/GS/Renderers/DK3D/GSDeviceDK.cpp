@@ -383,6 +383,27 @@ bool GSDeviceDK::CreateDeviceObjects()
 		return false;
 	m_sampler_descriptor_set = dkMemBlockGetGpuAddr(m_sampler_memblock);
 
+	{
+		DkImageLayoutMaker layout_maker;
+		dkImageLayoutMakerDefaults(&layout_maker, m_device);
+		layout_maker.format = DkImageFormat_RGBA8_Unorm;
+		layout_maker.dimensions[0] = 1;
+		layout_maker.dimensions[1] = 1;
+		DkImageLayout layout;
+		dkImageLayoutInitialize(&layout, &layout_maker);
+		const u32 blank_size = AlignUp(static_cast<u32>(dkImageLayoutGetSize(&layout)), DK_MEMBLOCK_ALIGNMENT);
+		dkMemBlockMakerDefaults(&memblock_maker, m_device, blank_size);
+		memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+		m_blank_memblock = dkMemBlockCreate(&memblock_maker);
+		if (!m_blank_memblock)
+			return false;
+		std::memset(dkMemBlockGetCpuAddr(m_blank_memblock), 0, blank_size);
+		dkImageInitialize(&m_blank_image, &layout, m_blank_memblock, 0);
+		DkImageView view;
+		dkImageViewDefaults(&view, &m_blank_image);
+		dkImageDescriptorInitialize(&m_blank_descriptor, &view, false, false);
+	}
+
 	// GPU-timing report buffer
 	dkMemBlockMakerDefaults(&memblock_maker, m_device, DK_MEMBLOCK_ALIGNMENT);
 	memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
@@ -546,6 +567,7 @@ void GSDeviceDK::BeginFrameIfNeeded()
 	// The descriptor slots restart in a block the GPU read three frames ago, and binding a descriptor set does not
 	// invalidate the texture header and sampler caches.
 	IssueBarrier(DkBarrier_None, DkInvalidateFlags_Descriptors);
+	ResetImageSlots();
 
 	m_frame_active = true;
 
@@ -667,6 +689,17 @@ void GSDeviceDK::ReserveImageDescriptors(u32 count)
 	m_hw_tex_valid = false;
 	dkCmdBufBindImageDescriptorSet(m_cmdbuf, m_image_descriptor_set, NUM_IMAGE_DESCRIPTORS);
 	IssueBarrier(DkBarrier_None, DkInvalidateFlags_Descriptors);
+	// (the bindings still hold slots of the previous block, which this block's old contents would answer)
+	ResetImageSlots();
+}
+
+void GSDeviceDK::ResetImageSlots()
+{
+	PushImageDescriptor(m_blank_descriptor);
+	// (bindings 0 to 5: the convert and ImGui shaders' texture, then tfx's texture, palette, RT and DATE image)
+	const DkResHandle blank = dkMakeTextureHandle(0, SAMPLER_POINT);
+	const DkResHandle handles[6] = {blank, blank, blank, blank, blank, blank};
+	dkCmdBufBindTextures(m_cmdbuf, DkStage_Fragment, 0, handles, 6);
 }
 
 u32 GSDeviceDK::PushImageDescriptor(const DkImageDescriptor& descriptor)
@@ -1113,6 +1146,11 @@ void GSDeviceDK::DestroyDeviceObjects()
 	{
 		dkMemBlockDestroy(m_sampler_memblock);
 		m_sampler_memblock = nullptr;
+	}
+	if (m_blank_memblock)
+	{
+		dkMemBlockDestroy(m_blank_memblock);
+		m_blank_memblock = nullptr;
 	}
 	if (m_timestamp_memblock)
 	{
