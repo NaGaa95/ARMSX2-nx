@@ -124,12 +124,13 @@ layout(std140, binding = 0) uniform cbSel
 	#define FOLD_SIMPLE_SAMPLE
 #endif
 
-// Render-target reads (software blend, fbmask, tex-is-fb, in-shader DATE)
+// Render-target reads (software blend, fbmask, tex-is-fb, in-shader DATE, a masked alpha as the blend's C). The
+// hardware blend's colour adjustments read nothing back, so every variant keeps them.
+#define sel_blend_hw ub_sel_blend_hw
 #ifdef FOLD_RT_READ
 	const uint sel_blend_a = 0u;
 	const uint sel_blend_b = 0u;
 	const uint sel_blend_d = 0u;
-	const uint sel_blend_hw = 0u;
 	const uint sel_a_masked = 0u;
 	const uint sel_tex_is_fb = 0u;
 	const uint sel_fbmask = 0u;
@@ -138,7 +139,6 @@ layout(std140, binding = 0) uniform cbSel
 	#define sel_blend_a ub_sel_blend_a
 	#define sel_blend_b ub_sel_blend_b
 	#define sel_blend_d ub_sel_blend_d
-	#define sel_blend_hw ub_sel_blend_hw
 	#define sel_a_masked ub_sel_a_masked
 	#define sel_tex_is_fb ub_sel_tex_is_fb
 	#define sel_fbmask ub_sel_fbmask
