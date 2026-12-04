@@ -109,6 +109,7 @@ namespace
 	std::unique_ptr<INISettingsInterface> s_secrets_settings_interface;
 	std::atomic_bool s_applet_backgrounded{false};
 	std::atomic_bool s_applet_resumed{false};
+	std::atomic_bool s_closed_from_home{false};
 	bool s_paused_for_applet = false;
 
 	void AppletHookCallback(AppletHookType hook, void*)
@@ -116,6 +117,7 @@ namespace
 		switch (hook)
 		{
 			case AppletHookType_OnExitRequest:
+				s_closed_from_home.store(true, std::memory_order_release);
 				HorizonHost::RequestExit();
 				break;
 
@@ -301,7 +303,8 @@ namespace
 
 	// The launcher runs next in this process. On the Switch 2 the exit cleanup stops the threads nobody joined and
 	// releases the HOME lock, then drako3d's GPU client goes (see __wrap_atexit); the Switch releases the HOME lock.
-	// Both end with _Exit: std::exit's static destructors crashed the Switch's exit.
+	// Both end with _Exit: std::exit's static destructors crashed the Switch's exit. Closed from the HOME menu, the
+	// Switch ends the application instead.
 	[[noreturn]] void ExitCore(int status)
 	{
 		Horizon::ShutdownNetwork();
@@ -315,6 +318,14 @@ namespace
 		if (void (*release)(void) = std::exchange(s_drako3d_atexit, nullptr))
 			release();
 #else
+		// (ISelfController::Exit, as libnx ends an application)
+		Service* self_controller = appletGetServiceSession_SelfController();
+		if (s_closed_from_home.load(std::memory_order_acquire) && self_controller &&
+			R_SUCCEEDED(serviceDispatch(self_controller, 0)))
+		{
+			for (;;)
+				svcSleepThread(86'400'000'000'000LL);
+		}
 		appletUnlockExit();
 #endif
 		std::_Exit(status);
@@ -431,7 +442,8 @@ namespace
 
 	void RunMainLoop()
 	{
-		while (appletMainLoop())
+		// (Host::PumpMessagesOnCPUThread reads the applet's messages)
+		for (;;)
 		{
 			Host::PumpMessagesOnCPUThread();
 			ProcessAppletLifecycle();
@@ -848,7 +860,10 @@ int main(int argc, char* argv[])
 	StopInputPolling();
 	// (before the log closes)
 	Host::SetSwitchCpuBoostEnabled(false);
-	ReturnToLauncher();
+	if (s_closed_from_home.load(std::memory_order_acquire))
+		INFO_LOG("Closed from the HOME menu");
+	else
+		ReturnToLauncher();
 
 	appletUnhook(&applet_hook);
 #ifdef YADOKARI_USB_STORAGE

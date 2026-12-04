@@ -418,6 +418,11 @@ void Host::OnSaveStateSaved(const std::string_view filename)
 
 void Host::PumpMessagesOnCPUThread()
 {
+	// The applet's messages too (closing from the HOME menu): during a game the CPU thread only leaves
+	// VMManager::Execute through this, every frame.
+	for (u32 message; R_SUCCEEDED(appletGetMessage(&message));)
+		appletProcessMessage(message);
+
 	for (;;)
 	{
 		std::function<void()> task;
