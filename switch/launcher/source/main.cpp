@@ -592,9 +592,9 @@ static const SettingHelpEntry SETTING_HELP[] = {
    "audren plays the sound through the console's audio renderer, which resamples and mixes it on the audio DSP. audout is the older output that the CPU feeds directly; use it if a game has no sound or crackles with audren."},
   {FRAMEGEN_KEY, "Frame generation",
 #ifdef __SWITCH2__
-   "Generates one intermediate display frame for each real frame to target a smoother 2x presentation. It does not increase emulation speed and may add artifacts or latency. Available with Vulkan and Drako3D. Open the in-game quick menu with L + R + Plus to turn generated frames on or off. On Vulkan, having it on here costs some GPU time in every game, even with generated frames off."},
+   "Generates one intermediate display frame for each real frame to target a smoother 2x presentation. It does not increase emulation speed and may add artifacts or latency. Available with Vulkan and Drako3D. Open the in-game quick menu with L + R + Plus to turn generated frames on or off."},
 #else
-   "Generates one intermediate display frame for each real frame to target a smoother 2x presentation. It does not increase emulation speed and may add artifacts or latency. Available with Vulkan and Deko3D. Open the in-game quick menu with L + R + Plus to turn generated frames on or off. On Vulkan, having it on here costs some GPU time in every game, even with generated frames off."},
+   "Generates one intermediate display frame for each real frame to target a smoother 2x presentation. It does not increase emulation speed and may add artifacts or latency. Available with Vulkan and Deko3D. Open the in-game quick menu with L + R + Plus to turn generated frames on or off."},
 #endif
   {FRAMEGEN_FLOW_KEY, "Frame generation quality",
 #ifdef __SWITCH2__

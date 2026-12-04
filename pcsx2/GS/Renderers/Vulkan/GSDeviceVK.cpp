@@ -4288,13 +4288,13 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
 	m_window_info.surface_refresh_rate = static_cast<float>(nx2DisplayRefreshRate());
 	// The launcher ran Mesa earlier in this process: get a usable GPU device back.
 	nx2MesaGpuRecover();
-	// Before vkCreateInstance, which reads NVK_DEBUG: LSFG adds no_cbuf to it.
+	// (the launcher's frame generation settings, before the device and swapchain they shape)
 	SwitchLSFG_Configure(false);
 #else
 	m_window_info.surface_width = 1280;
 	m_window_info.surface_height = 720;
 	m_window_info.surface_refresh_rate = 60.0f;
-	// Before vkCreateInstance, which reads NVK_DEBUG: LSFG adds no_cbuf to it.
+	// (the launcher's frame generation settings, before the device and swapchain they shape)
 	SwitchLSFG_Configure(false);
 #endif
 	m_window_info.surface_scale = 1.0f;

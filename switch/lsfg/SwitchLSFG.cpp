@@ -12,9 +12,6 @@
 
 #include <atomic>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <string>
 
 namespace
 {
@@ -48,21 +45,6 @@ namespace
 		return true;
 	}
 
-	// lsfg-vk needs NVK_DEBUG=no_cbuf on the Switch 2. NVK reads it at vkCreateInstance and applies it to every
-	// pipeline, generated frames on or off: on the Switch, where lsfg-vk runs without it, it would only slow every game.
-	bool EnableNvkNoCbuf()
-	{
-#ifdef __SWITCH2__
-		const char* current = std::getenv("NVK_DEBUG");
-		if (current && std::strstr(current, "no_cbuf"))
-			return true;
-		const std::string value = current && *current ? std::string(current) + ",no_cbuf" : "no_cbuf";
-		return setenv("NVK_DEBUG", value.c_str(), 1) == 0;
-#else
-		return true;
-#endif
-	}
-
 	bool Enabled()
 	{
 		return s_prepared.load(std::memory_order_acquire) && s_session_override.load(std::memory_order_acquire) == 1;
@@ -88,7 +70,7 @@ void SwitchLSFG_Configure(bool deko3d)
 	const bool installed = FileReadable(SWITCH_LSFG_DLL_PATH);
 	s_installed.store(installed, std::memory_order_release);
 	s_deko3d.store(deko3d, std::memory_order_release);
-	const bool prepared = requested && installed && (deko3d || EnableNvkNoCbuf());
+	const bool prepared = requested && installed;
 	s_prepared.store(prepared, std::memory_order_release);
 	s_session_override.store(-1, std::memory_order_release);
 	// The Vulkan core knows once its swapchain is attached; the Drako3D core once its shaders are prepared.
