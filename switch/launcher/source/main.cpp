@@ -541,13 +541,10 @@ static void expandClampingModes(Store &effective) {
   }
 }
 
-// The CPU cores this process may use: a status row of the launcher's own on the Emulation page, after CPU Boost. On the
-// Switch, the HOME Menu forwarder's NPDM grants all four; the album applet leaves core 3 to the system.
+#ifndef __SWITCH2__
+// The CPU cores this process may use out of the Switch's four: a status row of the launcher's own, first on the
+// Emulation page. The HOME Menu forwarder's NPDM grants all four; the album applet leaves core 3 to the system.
 static constexpr char CPU_CORES_KEY[] = "cpu-cores";
-#ifdef __SWITCH2__
-static constexpr int CPU_CORES_TOTAL = 6;
-static int allowedCpuCores() { return nx2CoreCount(); }
-#else
 static constexpr int CPU_CORES_TOTAL = 4;
 static int allowedCpuCores() {
   u64 mask=0;
@@ -555,24 +552,23 @@ static int allowedCpuCores() {
   const int cores=__builtin_popcountll(mask&0xF);
   return cores?cores:3;
 }
-#endif
 static bool isCpuCoresRow(const Opt &option) { return option.key&&!strcmp(option.key,CPU_CORES_KEY); }
 
 static constexpr auto S_emuWithCores=[]{
   constexpr Opt cores{"Allowed CPU cores",CPU_CORES_KEY,OT_STATUS,nullptr,0,0,0,0,nullptr,0,nullptr,nullptr,1,nullptr,false};
-#ifdef __SWITCH2__
-  constexpr std::size_t at=1;
-#else
-  constexpr std::size_t at=0;
-#endif
   std::array<Opt,std::size(S_emu)+1> options{};
-  for(std::size_t i=0,j=0;i<options.size();++i) options[i]=i==at?cores:S_emu[j++];
+  options[0]=cores;
+  for(std::size_t i=1;i<options.size();++i) options[i]=S_emu[i-1];
   return options;
 }();
+#endif
 
-// A settings page as the launcher shows it: the shared table's, with the launcher's rows.
+// A settings page as the launcher shows it: the shared table's, with the launcher's rows (the Switch's cores row).
 static Screen launcherScreen(int screen) {
-  return screen==SCR_EMU?MakeScreen(g_screens[screen].title,S_emuWithCores):g_screens[screen];
+#ifndef __SWITCH2__
+  if(screen==SCR_EMU) return MakeScreen(g_screens[screen].title,S_emuWithCores);
+#endif
+  return g_screens[screen];
 }
 
 struct SettingHelpEntry {
@@ -588,8 +584,6 @@ static const SettingHelpEntry SETTING_HELP[] = {
   {CPU_BOOST_KEY, "Console clocks", "Keeps CPU boost active throughout the game. It raises the CPU clock and lowers the GPU clock. The quick menu can change it for the current session."},
   {GAMESHARE_SWAP_KEY, "GameShare",
    "Press Minus on a game to play it with another Nintendo Switch or Switch 2 console. Chooses which controller the other console plays: controller 2, or controller 1 while this console's controller becomes controller 2. The quick menu of either console can change it during play."},
-  {CPU_CORES_KEY, "Performance",
-   "How many of the Switch 2's six CPU cores this process may use. With all six, ARMSX2 keeps audio output, audio time-stretching, input polling and disc decompression on the last core, off the EE, VU and GS cores, and lets helper threads use its idle time."},
 #else
   {CPU_CORES_KEY, "Performance",
    "How many of the Switch's four CPU cores this process may use. With four, ARMSX2 keeps audio output, audio time-stretching, input polling and disc decompression on core 3, off the EE, VU and GS cores, and lets helper threads use its idle time. The HOME Menu shortcut runs on all four."},
@@ -3477,8 +3471,11 @@ static bool lsfgDllInstalled() {
 }
 
 // A status row's verdict: green when the console is set up as intended.
-static bool statusRowOk(const Opt &o) {
-  return isCpuCoresRow(o)?allowedCpuCores()>=CPU_CORES_TOTAL:lsfgDllInstalled();
+static bool statusRowOk([[maybe_unused]] const Opt &o) {
+#ifndef __SWITCH2__
+  if(isCpuCoresRow(o)) return allowedCpuCores()>=CPU_CORES_TOTAL;
+#endif
+  return lsfgDllInstalled();
 }
 
 static bool optEnabled(const Opt &o) {
@@ -3511,8 +3508,11 @@ static void optValue(const Opt &o, char *out, int n) {
   }
   else if (o.type==OT_SUBMENU) snprintf(out,n,">");
   else if (o.type==OT_STATUS){
+#ifndef __SWITCH2__
     if(isCpuCoresRow(o)) snprintf(out,n,"%d / %d",allowedCpuCores(),CPU_CORES_TOTAL);
-    else snprintf(out,n,"%s",tr(lsfgDllInstalled()?"Installed":"Missing"));
+    else
+#endif
+    snprintf(out,n,"%s",tr(lsfgDllInstalled()?"Installed":"Missing"));
   }
   else if (o.type==OT_TEXT || o.type==OT_FILE) {
     const char *value=iniGet(o.key,o.def);
@@ -3853,7 +3853,7 @@ static const char *settingsScreenDescription(int screen) {
       return "Controls volume, synchronization, and buffering. Smaller buffers reduce audio delay but are less tolerant of uneven performance.";
     case SCR_EMU:
 #ifdef __SWITCH2__
-      return "CPU Boost, the allowed CPU cores, CPU emulation, speed, manual game fixes, game patches and cheats. In game, L + R + Plus opens the quick menu.";
+      return "CPU Boost, CPU emulation, speed, manual game fixes, game patches and cheats. In game, L + R + Plus opens the quick menu.";
 #else
       return "The allowed CPU cores, CPU emulation, speed, manual game fixes, game patches and cheats. In game, L + R + Plus opens the quick menu.";
 #endif
