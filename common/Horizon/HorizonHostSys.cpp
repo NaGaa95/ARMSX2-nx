@@ -312,7 +312,8 @@ std::unique_ptr<SharedMemoryMappingArea> SharedMemoryMappingArea::Create(size_t 
 
 	if (!jit && HorizonFastmem::IsSupported())
 	{
-		if (size == FASTMEM_AREA_SIZE)
+		// (the vtlb's window plus its guard: eager aliases of every page would exhaust the kernel's resources)
+		if (size >= FASTMEM_AREA_SIZE)
 		{
 			if (u8* const base = HorizonFastmem::CreateArena(size))
 			{

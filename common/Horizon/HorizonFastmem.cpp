@@ -74,6 +74,7 @@ namespace
 		u32* reverse_next = nullptr;
 		size_t size = 0;
 		unsigned live_pages = 0;
+		size_t reserved_size = 0; // the window and the vtlb's guard after it
 	};
 
 	struct Support
@@ -601,7 +602,9 @@ u8* CreateSegment(size_t size)
 
 u8* CreateArena(size_t size)
 {
-	if (!IsSupported() || size != ARENA_SIZE)
+	// The vtlb reserves an inaccessible guard after the 4 GB window: it stays reserved and unmapped, so a fault there
+	// reaches the vtlb's handler.
+	if (!IsSupported() || size < ARENA_SIZE || (size & (PAGE_SIZE - 1)) != 0)
 		return nullptr;
 
 	std::lock_guard lock(s_segment_mutex);
@@ -642,7 +645,7 @@ u8* CreateArena(size_t size)
 
 	segment.reverse_heads = reverse_heads;
 	s_arena = Arena{
-		static_cast<u8*>(base), reservation, segment_it->first, pages, reverse_next, size, 0};
+		static_cast<u8*>(base), reservation, segment_it->first, pages, reverse_next, ARENA_SIZE, 0, size};
 	s_arena_pages.store(pages, std::memory_order_release);
 	s_arena_base.store(reinterpret_cast<uptr>(base), std::memory_order_release);
 	return static_cast<u8*>(base);
@@ -651,7 +654,7 @@ u8* CreateArena(size_t size)
 bool DestroyArena(u8* base, size_t size)
 {
 	std::unique_lock lock(s_segment_mutex);
-	if (base != s_arena.base || size != s_arena.size)
+	if (base != s_arena.base || size != s_arena.reserved_size)
 		return false;
 	if (!UnmapRangeLocked(0, s_arena.size / PAGE_SIZE))
 		return false;
