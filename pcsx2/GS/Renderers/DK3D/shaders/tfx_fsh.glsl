@@ -98,6 +98,7 @@ layout(std140, binding = 0) uniform cbSel
 	uint ub_sel_abe;
 	uint ub_sel_zfloor;
 	uint ub_sel_zclamp;
+	uint ub_sel_rta_source_correction;
 };
 
 // Variants are generated from this source by prepending one TFX_VARIANT_* define (see switch/app/CMakeLists.txt)
@@ -240,6 +241,7 @@ layout(std140, binding = 0) uniform cbSel
 #define sel_abe ub_sel_abe
 #define sel_zfloor ub_sel_zfloor
 #define sel_zclamp ub_sel_zclamp
+#define sel_rta_source_correction ub_sel_rta_source_correction
 
 #endif // TFX_SPECIALIZED
 
@@ -453,7 +455,8 @@ uvec4 sample_4_index(vec4 uv)
 	c.z = sample_c(uv.xw).a;
 	c.w = sample_c(uv.zw).a;
 
-	uvec4 i = uvec4(c * 255.5f);
+	// (a render target that keeps its alpha doubled)
+	uvec4 i = (sel_rta_source_correction != 0u) ? uvec4(round(c * 128.25f)) : uvec4(c * 255.5f);
 
 	if (sel_pal_fmt == 1u)
 		return i & 0xFu;        // 4HL
@@ -599,6 +602,9 @@ vec4 sample_color(vec2 st)
 
 	vec4 t = (sel_ltf != 0u) ? mix(mix(c[0], c[1], dd.x), mix(c[2], c[3], dd.x), dd.y) : c[0];
 
+	// A render target that keeps its alpha doubled
+	if (sel_rta_source_correction != 0u && sel_aem_fmt == FMT_32 && sel_pal_fmt == 0u)
+		t.a = t.a * (128.5f / 255.0f);
 	t = trunc(t * 255.0f + 0.05f);
 	// A pack texture's opaque alpha, which ASTC moves off 0x80 (GSReplacementAlphaSnap.h).
 	if (sel_replacement_alpha_snap != 0u && abs(t.a - 128.0f) <= 8.0f)

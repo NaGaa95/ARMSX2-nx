@@ -78,8 +78,9 @@ namespace
 		u32 quantize_color, substitute_alpha, replacement_alpha_snap, native_texel_grid;
 		u32 aa1, abe;
 		u32 zfloor, zclamp;
+		u32 rta_source_correction;
 	};
-	static_assert(sizeof(DKTfxSelector) == 240);
+	static_assert(sizeof(DKTfxSelector) == 244);
 	static_assert(sizeof(GSHWDrawConfig::VSConstantBuffer) == 48);
 	static_assert(sizeof(GSHWDrawConfig::PSConstantBuffer) == 288);
 	static_assert(offsetof(GSHWDrawConfig::PSConstantBuffer, ChannelShuffleOffset) == 144);
@@ -157,6 +158,7 @@ namespace
 		sel.abe = ps.abe;
 		sel.zfloor = ps.zfloor;
 		sel.zclamp = ps.zclamp;
+		sel.rta_source_correction = ps.rta_source_correction;
 		return sel;
 	}
 
@@ -249,7 +251,7 @@ namespace
 		"colclip_hw", "rta_correction", "dither", "dither_adjust", "round_inv", "tex_is_fb", "channel", "shuffle",
 		"shuffle_same", "read16src", "process_ba", "process_rg", "shuffle_across", "write_rg", "fbmask", "scanmsk", "date",
 		"depth_fmt", "urban_chaos", "tales", "automatic_lod", "manual_lod", "quantize_color", "substitute_alpha",
-		"replacement_alpha_snap", "native_texel_grid", "aa1", "abe", "zfloor", "zclamp"};
+		"replacement_alpha_snap", "native_texel_grid", "aa1", "abe", "zfloor", "zclamp", "rta_source_correction"};
 	static_assert(sizeof(TFX_SEL_NAMES) / sizeof(TFX_SEL_NAMES[0]) == sizeof(DKTfxSelector) / sizeof(u32));
 
 	u64 HashBytes(const void* data, size_t size, u64 hash = 0xcbf29ce484222325ull)
