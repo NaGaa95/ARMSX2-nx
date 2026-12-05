@@ -66,6 +66,7 @@ namespace
 	std::map<void*, HorizonSharedMemory> s_shm_handles;
 	std::map<void*, HorizonRamMapping> s_ram_mappings;   // LibnxSvcMapMemory mappings
 	std::map<void*, HorizonRamMapping> s_alias_mappings; // AliasEager mappings
+	std::map<void*, size_t> s_segment_mappings;          // AliasEager maps handed the segment itself
 
 	std::mutex s_area_mutex;
 	std::map<u8*, HorizonAreaState> s_areas;
@@ -417,6 +418,16 @@ u8* SharedMemoryMappingArea::Map(void* file_handle, size_t file_offset, void* ma
 			}
 
 			u8* const source = static_cast<u8*>(file_handle) + file_offset;
+			// Main RAM is used through the segment itself: an svcMapProcessMemory alias can never be write-protected, and
+			// recompiled code is guarded by write-protecting main RAM, which has to catch DMA writes too.
+			if (HorizonProt(mode) == Perm_Rw && HorizonFastmem::IsCanonicalAddress(reinterpret_cast<uptr>(source), map_size))
+			{
+				std::lock_guard lock(s_shm_mutex);
+				s_segment_mappings.emplace(source, map_size);
+				m_num_mappings++;
+				return source;
+			}
+
 			const Result map_result = svcMapProcessMemory(map_base, envGetOwnProcessHandle(),
 				reinterpret_cast<u64>(source), map_size);
 			if (R_FAILED(map_result))
@@ -502,6 +513,16 @@ bool SharedMemoryMappingArea::Unmap(void* map_base, size_t map_size, bool is_fil
 		case AreaBackend::AliasEager:
 		{
 			std::unique_lock lock(s_shm_mutex);
+			if (const auto segment = s_segment_mappings.find(map_base); segment != s_segment_mappings.end())
+			{
+				const size_t size = segment->second;
+				s_segment_mappings.erase(segment);
+				lock.unlock();
+				svcSetMemoryPermission(map_base, size, Perm_Rw);
+				m_num_mappings--;
+				return true;
+			}
+
 			const auto it = s_alias_mappings.find(map_base);
 			if (it == s_alias_mappings.end())
 				return false;
