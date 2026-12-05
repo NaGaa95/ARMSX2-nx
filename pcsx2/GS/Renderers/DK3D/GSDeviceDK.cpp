@@ -19,10 +19,24 @@
 #include "nx2_platform.h"
 #endif
 
+#include "switch/lsfg/deko3d/UamBridge.h"
+
 #include <algorithm>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <fmt/format.h>
 
 namespace
 {
@@ -215,7 +229,380 @@ namespace
 	{
 		return (value + align - 1) & ~(align - 1);
 	}
+
+	// Specialised tfx shaders: their code memory, and the cache on the SD card (one card serves both consoles).
+	constexpr u32 TFX_CODE_SIZE = 8 * 1024 * 1024;
+	constexpr u32 TFX_CACHE_MAGIC = 0x31584654; // "TFX1"
+	constexpr u32 TFX_CACHE_VERSION = 1;
+#ifdef __SWITCH2__
+	constexpr const char* TFX_CACHE_DIR = "/switch/armsx2-nx/cache/drako3d/tfx";
+#else
+	constexpr const char* TFX_CACHE_DIR = "/switch/armsx2-nx/cache/deko3d/tfx";
+#endif
+	// DKTfxSelector's fields in order, as tfx_fsh.glsl names them (sel_<name>).
+	constexpr const char* TFX_SEL_NAMES[] = {"fst", "tme", "tfx", "tcc", "atst", "afail", "fog", "aem", "aem_fmt",
+		"pal_fmt", "ltf", "wms", "wmt", "dst_fmt", "fba", "iip", "region_rect", "adjs", "adjt", "tcoffsethack", "blend_a",
+		"blend_b", "blend_c", "blend_d", "blend_mix", "blend_hw", "pabe", "fixed_one_a", "a_masked", "colclip",
+		"colclip_hw", "rta_correction", "dither", "dither_adjust", "round_inv", "tex_is_fb", "channel", "shuffle",
+		"shuffle_same", "read16src", "process_ba", "process_rg", "shuffle_across", "write_rg", "fbmask", "scanmsk", "date",
+		"depth_fmt", "urban_chaos", "tales", "automatic_lod", "manual_lod", "quantize_color", "substitute_alpha",
+		"replacement_alpha_snap", "native_texel_grid", "aa1", "abe"};
+	static_assert(sizeof(TFX_SEL_NAMES) / sizeof(TFX_SEL_NAMES[0]) == sizeof(DKTfxSelector) / sizeof(u32));
+
+	u64 HashBytes(const void* data, size_t size, u64 hash = 0xcbf29ce484222325ull)
+	{
+		const u8* bytes = static_cast<const u8*>(data);
+		for (size_t i = 0; i < size; i++)
+			hash = (hash ^ bytes[i]) * 0x100000001b3ull;
+		return hash;
+	}
+
+	// A whole fragment-shader DKSH, as uam writes it: the control section, then the code.
+	bool IsValidFragmentDksh(const u8* data, size_t size)
+	{
+		u32 header[6];
+		if (size < sizeof(header) + 8)
+			return false;
+		std::memcpy(header, data, sizeof(header));
+		const u32 magic = header[0], header_size = header[1], control_size = header[2], code_size = header[3],
+				  programs_offset = header[4], num_programs = header[5];
+		if (magic != 0x48534B44 || header_size != sizeof(header) || num_programs != 1 ||
+			static_cast<u64>(control_size) + code_size != size || programs_offset + 8 > control_size)
+		{
+			return false;
+		}
+		u32 program_type;
+		std::memcpy(&program_type, data + programs_offset, sizeof(program_type));
+		return program_type == 1;
+	}
 } // namespace
+
+// Fragment shaders specialised for one selector: tfx_fsh.glsl with every sel_* a constant, as Vulkan's pipelines are,
+// so a draw runs none of the variant shaders' per-pixel branches on its selector. A worker thread compiles them with
+// uam (uam2rt on the Switch 2) and keeps them on the SD card; a draw uses its variant shader until its own is ready.
+class GSDeviceDK::TfxShaderCache
+{
+public:
+	static constexpr u32 NUM_SEL = sizeof(DKTfxSelector) / sizeof(u32);
+	struct Key
+	{
+		u8 v[NUM_SEL];
+		bool operator==(const Key& other) const { return std::memcmp(v, other.v, sizeof(v)) == 0; }
+	};
+	struct KeyHash
+	{
+		size_t operator()(const Key& key) const { return static_cast<size_t>(HashBytes(key.v, sizeof(key.v))); }
+	};
+
+	TfxShaderCache(DkDevice device, std::string source, bool disk_cache)
+		: m_disk_cache(disk_cache)
+	{
+		// (the specialising defines go between the #version line and the rest)
+		if (source.compare(0, 8, "#version") == 0)
+		{
+			const size_t line_end = source.find('\n');
+			source.erase(0, line_end == std::string::npos ? source.size() : line_end + 1);
+		}
+		m_source = std::move(source);
+		const u32 version = TFX_CACHE_VERSION;
+		m_source_hash = HashBytes(m_source.data(), m_source.size(), HashBytes(&version, sizeof(version)));
+
+		DkMemBlockMaker maker;
+		dkMemBlockMakerDefaults(&maker, device, TFX_CODE_SIZE);
+		maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code;
+		m_code = dkMemBlockCreate(&maker);
+		if (!m_code)
+			return;
+
+		if (m_disk_cache)
+		{
+			const std::string dir = TFX_CACHE_DIR;
+			mkdir("/switch/armsx2-nx/cache", 0777);
+			mkdir(dir.substr(0, dir.rfind('/')).c_str(), 0777);
+			mkdir(dir.c_str(), 0777);
+		}
+
+		// uam needs a deep stack (as the LSFG shader compiles)
+		m_thread.SetStackSize(4 * 1024 * 1024);
+		m_thread.Start([this]() { WorkerThread(); });
+	}
+
+	~TfxShaderCache()
+	{
+		{
+			std::lock_guard lock(m_mutex);
+			m_quit = true;
+		}
+		m_cv.notify_one();
+		if (m_thread.Joinable())
+			m_thread.Join();
+		if (m_code)
+			dkMemBlockDestroy(m_code);
+	}
+
+	bool IsValid() const { return m_code != nullptr; }
+
+	// The specialised shader for this selector, or null until it is ready (the first call queues it).
+	const DkShader* Get(const DKTfxSelector& sel)
+	{
+		u32 values[NUM_SEL];
+		std::memcpy(values, &sel, sizeof(values));
+		Key key;
+		for (u32 i = 0; i < NUM_SEL; i++)
+		{
+			if (values[i] > 0xFF)
+				return nullptr;
+			key.v[i] = static_cast<u8>(values[i]);
+		}
+
+		const auto [it, inserted] = m_entries.try_emplace(key);
+		if (inserted)
+		{
+			{
+				std::lock_guard lock(m_mutex);
+				m_queue.push_back(key);
+			}
+			m_cv.notify_one();
+			return nullptr;
+		}
+		return (it->second.state == State::Ready) ? &it->second.shader : nullptr;
+	}
+
+	// Puts the shaders the worker finished into code memory. True when any were: the caller invalidates the shader cache
+	// before the next draw. (Each shader is followed by the bytes the GPU's prefetch may read past its end, so no cache
+	// can hold a stale copy of where the next one goes.)
+	bool InstallReady()
+	{
+		if (!m_has_results.load(std::memory_order_acquire))
+			return false;
+		std::vector<Result> results;
+		{
+			std::lock_guard lock(m_mutex);
+			results.swap(m_results);
+			m_has_results.store(false, std::memory_order_relaxed);
+		}
+
+		bool installed = false;
+		for (Result& result : results)
+		{
+			Entry& entry = m_entries[result.key];
+			if (entry.state == State::Ready)
+				continue;
+			if (result.dksh.empty())
+			{
+				entry.state = State::Failed;
+				continue;
+			}
+			const u32 size =
+				AlignUp(static_cast<u32>(result.dksh.size()) + DK_SHADER_CODE_UNUSABLE_SIZE, DK_SHADER_CODE_ALIGNMENT);
+			if (m_code_offset + size > TFX_CODE_SIZE)
+			{
+				if (!m_code_full_logged)
+					Console.Warning("DK3D: the specialised shader memory is full; further draws keep the variant shaders.");
+				m_code_full_logged = true;
+				entry.state = State::Failed;
+				continue;
+			}
+			std::memcpy(static_cast<u8*>(dkMemBlockGetCpuAddr(m_code)) + m_code_offset, result.dksh.data(), result.dksh.size());
+			DkShaderMaker maker;
+			dkShaderMakerDefaults(&maker, m_code, m_code_offset);
+			dkShaderInitialize(&entry.shader, &maker);
+			m_code_offset += size;
+			entry.state = State::Ready;
+			installed = true;
+		}
+		return installed;
+	}
+
+private:
+	enum class State : u8
+	{
+		Pending,
+		Ready,
+		Failed,
+	};
+	struct Entry
+	{
+		State state = State::Pending;
+		DkShader shader{};
+	};
+	struct Result
+	{
+		Key key;
+		std::vector<u8> dksh;
+	};
+
+	// File: magic, version, source hash, DKSH size, the key, then the DKSH.
+	static constexpr size_t FILE_HEADER_SIZE = 4 + 4 + 8 + 4 + NUM_SEL;
+
+	std::string CachePath(const Key& key) const
+	{
+		return fmt::format("{}/tfx-{:016x}.bin", TFX_CACHE_DIR, HashBytes(key.v, sizeof(key.v), m_source_hash));
+	}
+
+	// The DKSH of a cache file written for this source, and its key; empty when it is not one.
+	std::vector<u8> ReadCacheFile(const char* path, Key* key) const
+	{
+		std::vector<u8> dksh;
+		std::FILE* f = std::fopen(path, "rb");
+		if (!f)
+			return dksh;
+		u8 header[FILE_HEADER_SIZE];
+		u32 magic, version, size;
+		u64 source_hash;
+		if (std::fread(header, 1, sizeof(header), f) == sizeof(header))
+		{
+			std::memcpy(&magic, header, 4);
+			std::memcpy(&version, header + 4, 4);
+			std::memcpy(&source_hash, header + 8, 8);
+			std::memcpy(&size, header + 16, 4);
+			std::memcpy(key->v, header + 20, NUM_SEL);
+			if (magic == TFX_CACHE_MAGIC && version == TFX_CACHE_VERSION && source_hash == m_source_hash &&
+				size > 0 && size <= 1024 * 1024)
+			{
+				dksh.resize(size);
+				if (std::fread(dksh.data(), 1, size, f) != size || !IsValidFragmentDksh(dksh.data(), size))
+					dksh.clear();
+			}
+		}
+		std::fclose(f);
+		return dksh;
+	}
+
+	void WriteCacheFile(const std::string& path, const Key& key, const std::vector<u8>& dksh) const
+	{
+		u8 header[FILE_HEADER_SIZE];
+		const u32 magic = TFX_CACHE_MAGIC, version = TFX_CACHE_VERSION, size = static_cast<u32>(dksh.size());
+		std::memcpy(header, &magic, 4);
+		std::memcpy(header + 4, &version, 4);
+		std::memcpy(header + 8, &m_source_hash, 8);
+		std::memcpy(header + 16, &size, 4);
+		std::memcpy(header + 20, key.v, NUM_SEL);
+		const std::string temp = path + ".tmp";
+		std::FILE* f = std::fopen(temp.c_str(), "wb");
+		if (!f)
+			return;
+		const bool written = std::fwrite(header, 1, sizeof(header), f) == sizeof(header) &&
+							 std::fwrite(dksh.data(), 1, dksh.size(), f) == dksh.size();
+		const bool closed = std::fclose(f) == 0;
+		if (written && closed)
+			std::rename(temp.c_str(), path.c_str());
+		else
+			std::remove(temp.c_str());
+	}
+
+	void Deliver(const Key& key, std::vector<u8> dksh)
+	{
+		m_delivered.insert(key);
+		std::lock_guard lock(m_mutex);
+		m_results.push_back({key, std::move(dksh)});
+		m_has_results.store(true, std::memory_order_release);
+	}
+
+	// Every shader this source left on the card, so a game starts with the ones it used before.
+	void Preload()
+	{
+		DIR* dir = opendir(TFX_CACHE_DIR);
+		if (!dir)
+			return;
+		std::vector<std::string> stale;
+		while (const dirent* ent = readdir(dir))
+		{
+			if (std::strncmp(ent->d_name, "tfx-", 4) != 0)
+				continue;
+			const std::string path = fmt::format("{}/{}", TFX_CACHE_DIR, ent->d_name);
+			Key key;
+			std::vector<u8> dksh = ReadCacheFile(path.c_str(), &key);
+			if (dksh.empty() || CachePath(key) != path)
+				stale.push_back(path);
+			else if (!m_delivered.contains(key))
+				Deliver(key, std::move(dksh));
+		}
+		closedir(dir);
+		// (written for another tfx_fsh.glsl)
+		for (const std::string& path : stale)
+			std::remove(path.c_str());
+	}
+
+	std::vector<u8> Compile(const Key& key)
+	{
+		std::string glsl = "#version 460\n#define TFX_SPECIALIZED\n";
+		for (u32 i = 0; i < NUM_SEL; i++)
+			glsl += fmt::format("#define sel_{} {}u\n", TFX_SEL_NAMES[i], key.v[i]);
+		glsl += m_source;
+
+		size_t size = 0;
+		char* log = nullptr;
+		void* const image = UamCompileGlsl(glsl.c_str(), UamStage_Fragment, &size, &log);
+		std::vector<u8> dksh;
+		if (image && IsValidFragmentDksh(static_cast<const u8*>(image), size))
+			dksh.assign(static_cast<const u8*>(image), static_cast<const u8*>(image) + size);
+		else if (m_failures_logged++ < 4)
+			Console.Error("DK3D: a specialised tfx shader did not compile: %s", log ? log : "(no log)");
+		std::free(image);
+		std::free(log);
+		return dksh;
+	}
+
+	void WorkerThread()
+	{
+		Threading::SetNameOfCurrentThread("DK3D shaders");
+		Horizon::RunCallingThreadInBackground();
+		if (m_disk_cache)
+			Preload();
+
+		for (;;)
+		{
+			Key key;
+			{
+				std::unique_lock lock(m_mutex);
+				m_cv.wait(lock, [this]() { return m_quit || !m_queue.empty(); });
+				if (m_quit)
+					return;
+				key = m_queue.front();
+				m_queue.pop_front();
+			}
+			if (m_delivered.contains(key))
+				continue;
+
+			std::vector<u8> dksh;
+			const std::string path = CachePath(key);
+			if (m_disk_cache)
+			{
+				Key file_key;
+				dksh = ReadCacheFile(path.c_str(), &file_key);
+				if (!dksh.empty() && !(file_key == key))
+					dksh.clear();
+			}
+			if (dksh.empty())
+			{
+				dksh = Compile(key);
+				if (!dksh.empty() && m_disk_cache)
+					WriteCacheFile(path, key, dksh);
+			}
+			Deliver(key, std::move(dksh));
+		}
+	}
+
+	DkMemBlock m_code = nullptr;
+	u32 m_code_offset = 0;
+	bool m_code_full_logged = false;
+	std::unordered_map<Key, Entry, KeyHash> m_entries; // GS thread
+
+	std::string m_source; // tfx_fsh.glsl after its #version line
+	u64 m_source_hash = 0;
+	bool m_disk_cache = false;
+	u32 m_failures_logged = 0; // worker
+	std::unordered_set<Key, KeyHash> m_delivered; // worker
+
+	std::mutex m_mutex;
+	std::condition_variable m_cv;
+	std::deque<Key> m_queue;
+	std::vector<Result> m_results;
+	std::atomic<bool> m_has_results{false};
+	bool m_quit = false;
+	Threading::Thread m_thread;
+};
 #endif
 
 GSDeviceDK::GSDeviceDK() = default;
@@ -956,6 +1343,28 @@ bool GSDeviceDK::LoadShaders()
 	else
 		Console.Warning("DK3D: tfx shaders missing. Things will be broken.");
 
+	// The tfx source, for the shaders specialised per selector
+	if (m_tfx_shaders_ok)
+	{
+		std::string source;
+		if (std::FILE* f = std::fopen("romfs:/shaders/tfx_fsh.glsl", "rb"))
+		{
+			char buffer[4096];
+			size_t read;
+			while ((read = std::fread(buffer, 1, sizeof(buffer), f)) > 0)
+				source.append(buffer, read);
+			std::fclose(f);
+		}
+		if (!source.empty())
+		{
+			m_tfx_cache = std::make_unique<TfxShaderCache>(m_device, std::move(source), !GSConfig.DisableShaderCache);
+			if (!m_tfx_cache->IsValid())
+				m_tfx_cache.reset();
+		}
+		if (!m_tfx_cache)
+			Console.Warning("DK3D: no specialised tfx shaders; every draw uses the variant shaders.");
+	}
+
 	using VSExpand = GSHWDrawConfig::VSExpand;
 	m_tfx_expand_shaders_ok = m_tfx_shaders_ok &&
 		load_one(m_tfx_vsh[static_cast<u32>(VSExpand::Point)], "romfs:/shaders/tfx_vsh_expand_point.dksh") &&
@@ -1081,6 +1490,10 @@ void GSDeviceDK::DestroyDeviceObjects()
 #endif
 	if (m_queue)
 		dkQueueWaitIdle(m_queue);
+
+	// (its code memory, once the GPU is done with it)
+	m_tfx_cache.reset();
+	m_hw_fsh = nullptr;
 
 	// Per-frame contexts
 	for (unsigned i = 0; i < NUM_FRAMES_IN_FLIGHT; i++)
@@ -2404,13 +2817,28 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 			dkCmdBufClearDepthStencil(m_cmdbuf, false, 0.0f, 0xFF, 1);
 	}
 
-	// Route to the cheapest specialised fragment shader this draw can use.
+	// The draw's own specialised fragment shader once it is compiled, else the cheapest variant it can use (which also
+	// takes the passes whose shader is not ready).
 	const u32 tfx_variant = SelectTfxVariant(config);
 	const GSHWDrawConfig::VSExpand vs_expand = config.vs.expand;
+	if (m_tfx_cache && m_tfx_cache->InstallReady())
+		IssueBarrier(DkBarrier_None, DkInvalidateFlags_Shader);
+	const auto pick_fsh = [&](const DKTfxSelector& sel) -> const DkShader* {
+		const DkShader* const specialised = m_tfx_cache ? m_tfx_cache->Get(sel) : nullptr;
+		return specialised ? specialised : &m_tfx_fsh[tfx_variant];
+	};
+	const DkShader* const main_fsh = pick_fsh(MakeTfxSelector(config.ps, tex != nullptr));
 	ReserveImageDescriptors(4);
 
-	const bool force_state =
-		!m_hw_invariants_bound || m_hw_tfx_variant != tfx_variant || m_hw_vs_expand != vs_expand;
+	const auto bind_fsh = [&](const DkShader* fsh) {
+		if (m_hw_fsh == fsh)
+			return;
+		const DkShader* shaders[] = {&m_tfx_vsh[static_cast<u32>(vs_expand)], fsh};
+		dkCmdBufBindShaders(m_cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
+		m_hw_fsh = fsh;
+	};
+
+	const bool force_state = !m_hw_invariants_bound || m_hw_vs_expand != vs_expand;
 	if (force_state)
 	{
 		DkRasterizerState rasterizer_state;
@@ -2418,8 +2846,8 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 		rasterizer_state.cullMode = DkFace_None;
 		dkCmdBufBindRasterizerState(m_cmdbuf, &rasterizer_state);
 
-		const DkShader* shaders[] = {&m_tfx_vsh[static_cast<u32>(vs_expand)], &m_tfx_fsh[tfx_variant]};
-		dkCmdBufBindShaders(m_cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
+		m_hw_fsh = nullptr;
+		bind_fsh(main_fsh);
 
 		dkCmdBufBindImageDescriptorSet(m_cmdbuf, m_image_descriptor_set, NUM_IMAGE_DESCRIPTORS);
 		dkCmdBufBindSamplerDescriptorSet(m_cmdbuf, m_sampler_descriptor_set, NUM_SAMPLERS);
@@ -2427,8 +2855,11 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 		BindTfxVertexInput(m_cmdbuf, vs_expand);
 
 		m_hw_invariants_bound = true;
-		m_hw_tfx_variant = tfx_variant;
 		m_hw_vs_expand = vs_expand;
+	}
+	else
+	{
+		bind_fsh(main_fsh);
 	}
 
 	// Per-draw state is only re-bound when it differs from the previous draw.
@@ -2591,6 +3022,7 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 		mp_sel.blend_hw = config.blend_multi_pass.blend_hw;
 		mp_sel.dither = config.blend_multi_pass.dither;
 		bind_selector(mp_sel);
+		bind_fsh(pick_fsh(mp_sel));
 		WaitForCopyEngine();
 		dkCmdBufDrawIndexed(m_cmdbuf, primitive, config.nindices, 1, 0, 0, 0);
 		g_perfmon.Put(GSPerfMon::DrawCalls, 1);
@@ -2607,7 +3039,9 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 		bind_color_mask(config.alpha_second_pass.colormask.wrgba, false);
 		bind_depth(config.alpha_second_pass.depth, false);
 		bind_blend(config.blend, false);
-		bind_selector(make_selector(config.alpha_second_pass.ps));
+		const DKTfxSelector second_sel = make_selector(config.alpha_second_pass.ps);
+		bind_selector(second_sel);
+		bind_fsh(pick_fsh(second_sel));
 		SendHWDraw(config, primitive, config.alpha_second_pass.require_one_barrier,
 			config.alpha_second_pass.require_full_barrier);
 	}

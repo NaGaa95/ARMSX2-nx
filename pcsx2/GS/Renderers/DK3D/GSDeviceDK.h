@@ -287,9 +287,13 @@ private:
 	bool m_tfx_expand_shaders_ok = false;
 	DkMemBlock m_expand_index_memblock = nullptr;
 
+	// Fragment shaders specialised for one selector, compiled at runtime and kept on the SD card (GSDeviceDK.cpp).
+	class TfxShaderCache;
+	std::unique_ptr<TfxShaderCache> m_tfx_cache;
+
 	// Skip re-emitting binds that match the previous HW draw
 	bool m_hw_invariants_bound = false;
-	u32 m_hw_tfx_variant = TfxVariantUber;
+	const DkShader* m_hw_fsh = nullptr;
 	GSHWDrawConfig::VSExpand m_hw_vs_expand = GSHWDrawConfig::VSExpand::None;
 	u32 m_hw_blend_key = 0;
 	u32 m_hw_colormask = 0;

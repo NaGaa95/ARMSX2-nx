@@ -124,6 +124,11 @@ layout(std140, binding = 0) uniform cbSel
 	#define FOLD_SIMPLE_SAMPLE
 #endif
 
+// TFX_SPECIALIZED: GSDeviceDK compiles this source at runtime with every sel_* defined as a constant before it.
+#ifdef TFX_SPECIALIZED
+	#define WRAP_IS_SIMPLE (sel_wms < 2u && sel_wmt < 2u)
+#else
+
 // Render-target reads (a software blend through Cd or Ad, fbmask, tex-is-fb, in-shader DATE, a masked alpha as the
 // blend's C). The blend itself and the hardware blend's colour adjustments read nothing back, so every variant keeps
 // them: a software blend of Cs, As, Af and 0 alone (Cs * As, alpha above 1.0) needs no target.
@@ -226,6 +231,10 @@ layout(std140, binding = 0) uniform cbSel
 #define sel_shuffle_across ub_sel_shuffle_across
 #define sel_write_rg ub_sel_write_rg
 #define sel_scanmsk ub_sel_scanmsk
+#define sel_aa1 ub_sel_aa1
+#define sel_abe ub_sel_abe
+
+#endif // TFX_SPECIALIZED
 
 layout(binding = 2) uniform sampler2D Texture;
 layout(binding = 3) uniform sampler2D Palette;
@@ -895,10 +904,10 @@ void main()
 
 	vec4 C = ps_color();
 
-	if (ub_sel_aa1 != 0u)
+	if (sel_aa1 != 0u)
 	{
 		float cov = clamp(LineCovScale * (1.0f - abs(v_inv_cov)), 0.0f, 1.0f);
-		if (ub_sel_abe == 0u || floor(C.a) == 128.0f)
+		if (sel_abe == 0u || floor(C.a) == 128.0f)
 			C.a = 128.0f * cov;
 	}
 
@@ -908,7 +917,7 @@ void main()
 		discard;
 
 	// AA outputs a coverage of 1.0 as alpha
-	if (sel_fixed_one_a != 0u && ub_sel_aa1 == 0u)
+	if (sel_fixed_one_a != 0u && sel_aa1 == 0u)
 		C.a = 128.0f;
 
 	vec4 alpha_blend;

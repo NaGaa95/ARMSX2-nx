@@ -200,6 +200,16 @@ add_custom_command(
 )
 list(APPEND DK3D_DKSH_FILES "${DK3D_ROMFS_SHADER_DIR}/cas_csh.dksh")
 
+# The tfx source itself, which the renderer specialises per draw and compiles at runtime.
+add_custom_command(
+	OUTPUT "${DK3D_ROMFS_SHADER_DIR}/tfx_fsh.glsl"
+	COMMAND "${CMAKE_COMMAND}" -E copy "${DK3D_SHADER_SRC_DIR}/tfx_fsh.glsl" "${DK3D_ROMFS_SHADER_DIR}/tfx_fsh.glsl"
+	DEPENDS "${DK3D_SHADER_SRC_DIR}/tfx_fsh.glsl"
+	COMMENT "romfs: tfx_fsh.glsl"
+	VERBATIM
+)
+list(APPEND DK3D_DKSH_FILES "${DK3D_ROMFS_SHADER_DIR}/tfx_fsh.glsl")
+
 add_custom_target(yadokari_shaders DEPENDS ${DK3D_DKSH_FILES})
 add_dependencies(yadokari yadokari_shaders)
 endif()
