@@ -757,7 +757,9 @@ bool GSDeviceDK::CreateDeviceObjects()
 	// Graphics and computre queue
 	DkQueueMaker queue_maker;
 	dkQueueMakerDefaults(&queue_maker, m_device);
-	queue_maker.flags = DkQueueFlags_Graphics | DkQueueFlags_Compute;
+	// No Zcull: its tile depth goes stale when depth is copied or switched between targets and its invalidate does not
+	// reset it, so whole tiles of later depth tests go wrong (Dark Cloud 2's lighting).
+	queue_maker.flags = DkQueueFlags_Graphics | DkQueueFlags_Compute | DkQueueFlags_DisableZcull;
 #ifdef ARMSX2_NX
 	// LSFG 2x's compute passes need more scratch than the default.
 	SwitchLSFG_Configure(true);
