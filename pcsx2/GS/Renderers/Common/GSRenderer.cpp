@@ -9,6 +9,9 @@
 #ifdef ARMSX2_NX
 #include "switch/lsfg/SwitchLSFG.h"
 #endif
+#ifdef __SWITCH__
+#include "common/Horizon/HorizonSaltyNX.h"
+#endif
 #include "ImGui/ImGuiManager.h"
 #include "GS/Renderers/Common/GSRenderer.h"
 #include "GS/Renderers/Common/GSFieldShiftPolicy.h"
@@ -1501,6 +1504,12 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 						s_tv_shader_indices[GSConfig.TVShader] == PresentShader::COPY && !s_sbs_vr &&
 						GSConfig.LinearPresent != GSPostBilinearMode::BilinearSharp &&
 						g_gs_device->GetPresentRotation() == DisplayRotation::Rot0 && !g_gs_device->UsesLowerLeftOrigin());
+#ifdef __SWITCH__
+				// SaltyNX's FPS overlay: the frame, at its internal resolution.
+				const RenderAPI api = g_gs_device->GetRenderAPI();
+				Horizon::SaltyNX::Frame(current->GetWidth(), current->GetHeight(),
+					(api == RenderAPI::DK3D) ? 1 : (api == RenderAPI::OpenGL) ? 2 : (api == RenderAPI::Vulkan) ? 3 : 0);
+#endif
 			}
 
 			EndPresentFrame();

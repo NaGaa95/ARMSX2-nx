@@ -7,6 +7,7 @@
 #include "common/FileSystem.h"
 #include "common/Horizon/Horizon.h"
 #include "common/Horizon/HorizonFastmem.h"
+#include "common/Horizon/HorizonSaltyNX.h"
 #include "common/Path.h"
 #include "common/StringUtil.h"
 #include "common/Threading.h"
@@ -313,6 +314,7 @@ namespace
 	// Switch ends the application instead.
 	[[noreturn]] void ExitCore(int status)
 	{
+		Horizon::SaltyNX::Stop();
 		Horizon::ShutdownNetwork();
 		// (_Exit leaves stdio buffers unwritten, and the Switch writes the log every 2 s)
 		Log::SetFileOutputLevel(LOGLEVEL_NONE, std::string());
@@ -785,6 +787,8 @@ int main(int argc, char* argv[])
 	}
 	// INFO, as the launcher's EnableVerbose=false asks (SetFileLogPath opens it at DEBUG).
 	Log::SetFileOutputLevel(LOGLEVEL_INFO, Path::Combine(LOGS_DIR, "emulog.txt"));
+	// (before other threads use sm: without a free session, attaching gives sm's up for a moment)
+	Horizon::SaltyNX::Start();
 	ReadLaunchHandoff();
 	HorizonHost::SetExitWhenVMEnds(!s_launch_image.empty());
 

@@ -208,6 +208,8 @@ elseif(HORIZON)
 		Horizon/HorizonNet.cpp
 		Horizon/HorizonProfiling.cpp
 		Horizon/HorizonProfiling.h
+		Horizon/HorizonSaltyNX.cpp
+		Horizon/HorizonSaltyNX.h
 		Horizon/HorizonThreads.cpp
 		Horizon/HorizonTime.h
 		Horizon/compat/ifaddrs.h
