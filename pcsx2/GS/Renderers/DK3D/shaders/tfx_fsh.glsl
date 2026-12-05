@@ -96,6 +96,8 @@ layout(std140, binding = 0) uniform cbSel
 	uint ub_sel_native_texel_grid;
 	uint ub_sel_aa1;
 	uint ub_sel_abe;
+	uint ub_sel_zfloor;
+	uint ub_sel_zclamp;
 };
 
 // Variants are generated from this source by prepending one TFX_VARIANT_* define (see switch/app/CMakeLists.txt)
@@ -122,6 +124,9 @@ layout(std140, binding = 0) uniform cbSel
 #elif defined(TFX_VARIANT_FEEDBACK_FAST)
 	#define FOLD_SPECIAL
 	#define FOLD_SIMPLE_SAMPLE
+#elif defined(TFX_VARIANT_DEPTH)
+	// The uber shader for draws that floor or clamp the depth
+	#define TFX_DEPTH_OUTPUT
 #endif
 
 // TFX_SPECIALIZED: GSDeviceDK compiles this source at runtime with every sel_* defined as a constant before it.
@@ -233,6 +238,8 @@ layout(std140, binding = 0) uniform cbSel
 #define sel_scanmsk ub_sel_scanmsk
 #define sel_aa1 ub_sel_aa1
 #define sel_abe ub_sel_abe
+#define sel_zfloor ub_sel_zfloor
+#define sel_zclamp ub_sel_zclamp
 
 #endif // TFX_SPECIALIZED
 
@@ -251,6 +258,10 @@ layout(location = 4) in float v_inv_cov;
 
 layout(location = 0, index = 0) out vec4 o_col0;
 layout(location = 0, index = 1) out vec4 o_col1;
+#ifdef TFX_DEPTH_OUTPUT
+// (the floor and the clamp only ever lower it)
+layout(depth_less) out float gl_FragDepth;
+#endif
 
 vec4 sample_from_rt()
 {
@@ -875,6 +886,18 @@ void ps_color_clamp_wrap(inout vec3 C)
 
 void main()
 {
+#ifdef TFX_DEPTH_OUTPUT
+	// The PS2's 32-bit integer Z: floored before the depth test, clamped to the format's maximum
+	{
+		float z = gl_FragCoord.z;
+		if (sel_zfloor != 0u)
+			z = floor(z * exp2(32.0f)) * exp2(-32.0f);
+		if (sel_zclamp != 0u)
+			z = min(z, MaxDepthPS);
+		gl_FragDepth = z;
+	}
+#endif
+
 	if ((sel_scanmsk & 2u) != 0u)
 	{
 		// SCANMSK masks native scanlines; reduce the device row to its owning line first.

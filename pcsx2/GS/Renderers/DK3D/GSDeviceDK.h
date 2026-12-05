@@ -276,6 +276,7 @@ private:
 		TfxVariantFeedback,     // keeps RT read but folds channel/depth/shuffle/dither
 		TfxVariantFeedbackPalette, // feedback with single-tap palette point sampling
 		TfxVariantFeedbackFast, // feedback with single-tap point sampling, no palette
+		TfxVariantUberDepth,    // uber that floors and clamps the depth it writes
 		NumTfxVariants,
 	};
 	static u32 SelectTfxVariant(const GSHWDrawConfig& config);

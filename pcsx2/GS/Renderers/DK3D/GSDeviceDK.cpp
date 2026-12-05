@@ -77,8 +77,9 @@ namespace
 		u32 automatic_lod, manual_lod;
 		u32 quantize_color, substitute_alpha, replacement_alpha_snap, native_texel_grid;
 		u32 aa1, abe;
+		u32 zfloor, zclamp;
 	};
-	static_assert(sizeof(DKTfxSelector) == 232);
+	static_assert(sizeof(DKTfxSelector) == 240);
 	static_assert(sizeof(GSHWDrawConfig::VSConstantBuffer) == 48);
 	static_assert(sizeof(GSHWDrawConfig::PSConstantBuffer) == 288);
 	static_assert(offsetof(GSHWDrawConfig::PSConstantBuffer, ChannelShuffleOffset) == 144);
@@ -154,6 +155,8 @@ namespace
 		sel.native_texel_grid = ps.native_texel_grid;
 		sel.aa1 = (ps.aa1 == GSHWDrawConfig::PS_AA1::LINE) ? 1u : 0u;
 		sel.abe = ps.abe;
+		sel.zfloor = ps.zfloor;
+		sel.zclamp = ps.zclamp;
 		return sel;
 	}
 
@@ -246,7 +249,7 @@ namespace
 		"colclip_hw", "rta_correction", "dither", "dither_adjust", "round_inv", "tex_is_fb", "channel", "shuffle",
 		"shuffle_same", "read16src", "process_ba", "process_rg", "shuffle_across", "write_rg", "fbmask", "scanmsk", "date",
 		"depth_fmt", "urban_chaos", "tales", "automatic_lod", "manual_lod", "quantize_color", "substitute_alpha",
-		"replacement_alpha_snap", "native_texel_grid", "aa1", "abe"};
+		"replacement_alpha_snap", "native_texel_grid", "aa1", "abe", "zfloor", "zclamp"};
 	static_assert(sizeof(TFX_SEL_NAMES) / sizeof(TFX_SEL_NAMES[0]) == sizeof(DKTfxSelector) / sizeof(u32));
 
 	u64 HashBytes(const void* data, size_t size, u64 hash = 0xcbf29ce484222325ull)
@@ -527,6 +530,9 @@ private:
 	std::vector<u8> Compile(const Key& key)
 	{
 		std::string glsl = "#version 460\n#define TFX_SPECIALIZED\n";
+		// (only a selector that floors or clamps the depth writes it: that costs early depth testing)
+		if (key.v[offsetof(DKTfxSelector, zfloor) / sizeof(u32)] || key.v[offsetof(DKTfxSelector, zclamp) / sizeof(u32)])
+			glsl += "#define TFX_DEPTH_OUTPUT\n";
 		for (u32 i = 0; i < NUM_SEL; i++)
 			glsl += fmt::format("#define sel_{} {}u\n", TFX_SEL_NAMES[i], key.v[i]);
 		glsl += m_source;
@@ -1336,7 +1342,8 @@ bool GSDeviceDK::LoadShaders()
 					   load_one(m_tfx_fsh[TfxVariantFast], "romfs:/shaders/tfx_fsh_fast.dksh") &&
 					   load_one(m_tfx_fsh[TfxVariantFeedback], "romfs:/shaders/tfx_fsh_feedback.dksh") &&
 					   load_one(m_tfx_fsh[TfxVariantFeedbackPalette], "romfs:/shaders/tfx_fsh_feedback_palette.dksh") &&
-					   load_one(m_tfx_fsh[TfxVariantFeedbackFast], "romfs:/shaders/tfx_fsh_feedback_fast.dksh");
+					   load_one(m_tfx_fsh[TfxVariantFeedbackFast], "romfs:/shaders/tfx_fsh_feedback_fast.dksh") &&
+					   load_one(m_tfx_fsh[TfxVariantUberDepth], "romfs:/shaders/tfx_fsh_depth.dksh");
 
 	if (m_tfx_shaders_ok)
 		Console.WriteLn("DK3D: tfx shaders loaded.");
@@ -2681,6 +2688,13 @@ u32 GSDeviceDK::SelectTfxVariant(const GSHWDrawConfig& config)
 {
 #ifdef __SWITCH__
 	const GSHWDrawConfig::PSSelector& ps = config.ps;
+
+	// Only these variants write the depth, floored to the PS2's 32-bit grid or clamped to its format.
+	if (ps.zfloor || ps.zclamp ||
+		(config.alpha_second_pass.enable && (config.alpha_second_pass.ps.zfloor || config.alpha_second_pass.ps.zclamp)))
+	{
+		return TfxVariantUberDepth;
+	}
 
 	// Heavy per-pixel effects the specialised variants fold out entirely
 	const bool special = (ps.channel != 0 || ps.depth_fmt != 0 ||
