@@ -2750,7 +2750,9 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 	if (!m_tfx_shaders_ok)
 		return;
 
-	GSTextureDK* const rt = static_cast<GSTextureDK*>(config.rt);
+	// The target, and what the draw renders to: the target, or its colour clip copy
+	GSTextureDK* const target_rt = static_cast<GSTextureDK*>(config.rt);
+	GSTextureDK* rt = target_rt;
 	GSTextureDK* const ds = static_cast<GSTextureDK*>(config.ds);
 	const bool has_ds = (ds && ds->IsDepth());
 	if ((!rt && !has_ds) || (rt && rt->IsDepth()) || config.nindices == 0 || !config.verts || !config.indices)
@@ -2781,6 +2783,46 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 		g_perfmon.Put(GSPerfMon::Barriers, 1);
 	}
 
+	// Colour clip (COLCLAMP off, colclip_hw): the draws go to a 16-bit copy of the target, where their sums can pass
+	// 255, and the copy is wrapped back into the target when the renderer asks, as Vulkan does.
+	GSTextureDK* colclip_rt = target_rt ? static_cast<GSTextureDK*>(GetColorClipTexture()) : nullptr;
+	const auto resolve_colclip = [this, target_rt](GSTextureDK* clip, const GSVector4i& area) {
+		const GSVector4 areaf(area);
+		DoConvert(clip, areaf / GSVector4(target_rt->GetSize()).xyxy(), target_rt, areaf,
+			ShaderConvertSelector(ShaderConvert::COLCLIP_RESOLVE), false);
+		Recycle(clip);
+		SetColorClipTexture(nullptr);
+	};
+	if (colclip_rt && config.colclip_mode == GSHWDrawConfig::ColClipMode::EarlyResolve)
+	{
+		resolve_colclip(colclip_rt, config.colclip_update_area);
+		colclip_rt = nullptr;
+	}
+	if (target_rt && config.ps.colclip_hw)
+	{
+		if (!colclip_rt)
+		{
+			const GSVector2i size = target_rt->GetSize();
+			config.colclip_update_area = config.drawarea;
+			colclip_rt = static_cast<GSTextureDK*>(CreateRenderTarget(size.x, size.y, GSTexture::Format::ColorClip, false));
+			if (!colclip_rt)
+			{
+				Console.Warning("DK3D: failed to allocate the colour clip target, draw skipped.");
+				return;
+			}
+			SetColorClipTexture(colclip_rt);
+			if (config.colclip_mode == GSHWDrawConfig::ColClipMode::ConvertOnly ||
+				config.colclip_mode == GSHWDrawConfig::ColClipMode::ConvertAndResolve)
+			{
+				const GSVector4 area((config.colclip_mode == GSHWDrawConfig::ColClipMode::ConvertOnly) ?
+										 GSVector4i::loadh(size) : config.drawarea);
+				DoConvert(target_rt, area / GSVector4(size).xyxy(), colclip_rt, area,
+					ShaderConvertSelector(ShaderConvert::COLCLIP_INIT), false);
+			}
+		}
+		rt = colclip_rt;
+	}
+
 	// Destination-alpha setup
 	GSTextureDK* date_image = nullptr;
 	if (rt && config.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::Stencil)
@@ -2789,7 +2831,10 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 	}
 	else if (rt && config.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::PrimIDTracking)
 	{
+		// (on the colour clip copy when the draw goes there)
+		config.rt = rt;
 		date_image = SetupPrimitiveTrackingDATE(config);
+		config.rt = target_rt;
 		if (!date_image)
 			return; // allocation faild
 	}
@@ -3074,6 +3119,18 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 	// The PrimID tracking image was only needed here
 	if (date_image)
 		Recycle(date_image);
+
+	// The colour clip copy back into the target, wrapped, over everything the draws since the convert touched
+	if (colclip_rt)
+	{
+		config.colclip_update_area = config.colclip_update_area.runion(config.drawarea);
+		if (config.colclip_mode == GSHWDrawConfig::ColClipMode::ResolveOnly ||
+			config.colclip_mode == GSHWDrawConfig::ColClipMode::ConvertAndResolve)
+		{
+			resolve_colclip(colclip_rt, config.colclip_update_area);
+		}
+	}
+	config.colclip_mode = GSHWDrawConfig::ColClipMode::NoModify;
 #endif
 }
 
