@@ -1190,6 +1190,27 @@ bool SaveState_ZipToDisk(
 	std::unique_ptr<ArchiveEntryList> srclist, std::unique_ptr<SaveStateScreenshotData> screenshot,
 	const char* filename, Error* error)
 {
+#ifdef __SWITCH__
+	// libzip writes in many small pieces, each a slow filesystem call on Horizon: zip in memory, write the file once.
+	std::vector<u8> data;
+	if (!SaveState_ZipToBuffer(std::move(srclist), std::move(screenshot), &data, error))
+		return false;
+	const std::string temp = fmt::format("{}.tmp", filename);
+	if (!FileSystem::WriteBinaryFile(temp.c_str(), data.data(), data.size()))
+	{
+		Error::SetStringFmt(error, TRANSLATE_FS("SaveState", "Failed to write save state '{}'."), filename);
+		FileSystem::DeleteFilePath(temp.c_str());
+		return false;
+	}
+	// (Horizon does not rename over an existing file)
+	FileSystem::DeleteFilePath(filename);
+	if (!FileSystem::RenamePath(temp.c_str(), filename))
+	{
+		Error::SetStringFmt(error, TRANSLATE_FS("SaveState", "Failed to save state to '{}'."), filename);
+		return false;
+	}
+	return true;
+#else
 	zip_error_t ze = {};
 	zip_source_t* zs = zip_source_file_create(filename, 0, 0, &ze);
 	zip_t* zf = nullptr;
@@ -1223,6 +1244,7 @@ bool SaveState_ZipToDisk(
 	}
 
 	return true;
+#endif
 }
 
 // libretro: write a state into an in-memory zip (retro_serialize buffer).
@@ -1391,6 +1413,16 @@ static bool SaveState_UnzipFromZip(zip_t* zf, const std::string& label, Error* e
 
 bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
 {
+#ifdef __SWITCH__
+	// As saving: one read of the whole file, then libzip works in memory.
+	const std::optional<std::vector<u8>> data = FileSystem::ReadBinaryFile(filename.c_str());
+	if (!data)
+	{
+		Error::SetString(error, "Savestate file does not exist.");
+		return false;
+	}
+	return SaveState_UnzipFromBuffer(data->data(), data->size(), error);
+#else
 	zip_error_t ze = {};
 	auto zf = zip_open_managed(filename.c_str(), ZIP_RDONLY, &ze);
 	if (!zf)
@@ -1405,6 +1437,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
 	}
 
 	return SaveState_UnzipFromZip(zf.get(), filename, error);
+#endif
 }
 
 // libretro: load a state from an in-memory zip (retro_unserialize buffer).
