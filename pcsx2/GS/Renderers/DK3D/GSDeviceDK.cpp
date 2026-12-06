@@ -891,6 +891,19 @@ void GSDeviceDK::IssueBarrier(DkBarrier mode, u32 invalidate_flags)
 #endif
 }
 
+void GSDeviceDK::BindBlendState(const DkBlendState& state)
+{
+	dkCmdBufBindBlendStates(m_cmdbuf, 0, &state, 1);
+#ifndef __SWITCH2__
+	// deko3d's dkCmdBufBindBlendStates writes the destination colour factor into the destination alpha factor's
+	// register too (drako3d writes the right one), so every blend added the target's alpha times that factor to the
+	// alpha it wrote. Target 0's register again, with the alpha factor, encoded as deko3d encodes a factor.
+	const u32 factor = static_cast<u32>(state.dstAlphaBlendFactor);
+	const u32 words[2] = {0x20010786u, (factor & 0x1Fu) | ((factor & 0x20u) ? 0xC000u : 0u)};
+	dkCmdBufReplayCmds(m_cmdbuf, words, 2);
+#endif
+}
+
 void GSDeviceDK::WriteGPUTimestamp(u32 frame_index, u32 which)
 {
 	if (!m_timestamp_memblock)
@@ -1207,7 +1220,7 @@ void GSDeviceDK::DoStretchRectImpl(GSTextureDK* sTex, const GSVector4& sRect, GS
 	{
 		DkBlendState blend_state;
 		dkBlendStateDefaults(&blend_state);
-		dkCmdBufBindBlendStates(m_cmdbuf, 0, &blend_state, 1);
+		BindBlendState(blend_state);
 	}
 
 	DkDepthStencilState depth_state;
@@ -1805,7 +1818,7 @@ void GSDeviceDK::RenderImGui()
 	dkBlendStateSetOps(&blend_state, DkBlendOp_Add, DkBlendOp_Add);
 	dkBlendStateSetFactors(&blend_state, DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha, DkBlendFactor_One,
 		DkBlendFactor_Zero);
-	dkCmdBufBindBlendStates(m_cmdbuf, 0, &blend_state, 1);
+	BindBlendState(blend_state);
 
 	DkColorWriteState color_write_state;
 	dkColorWriteStateDefaults(&color_write_state);
@@ -2949,7 +2962,7 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 			}
 		}
 		dkCmdBufBindColorState(m_cmdbuf, &color_state);
-		dkCmdBufBindBlendStates(m_cmdbuf, 0, &blend_state, 1);
+		BindBlendState(blend_state);
 	};
 
 	auto bind_color_mask = [&](u32 wrgba, bool force) {
@@ -3317,7 +3330,7 @@ GSTextureDK* GSDeviceDK::SetupPrimitiveTrackingDATE(GSHWDrawConfig& config)
 	dkBlendStateSetOps(&blend_state, DkBlendOp_Min, DkBlendOp_Min);
 	dkBlendStateSetFactors(&blend_state, DkBlendFactor_One, DkBlendFactor_Zero, DkBlendFactor_One,
 		DkBlendFactor_Zero);
-	dkCmdBufBindBlendStates(m_cmdbuf, 0, &blend_state, 1);
+	BindBlendState(blend_state);
 
 	DkColorWriteState color_write_state;
 	dkColorWriteStateDefaults(&color_write_state);

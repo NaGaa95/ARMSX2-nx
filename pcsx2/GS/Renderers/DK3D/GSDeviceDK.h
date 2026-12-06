@@ -177,6 +177,8 @@ private:
 	}
 	// Issue a deko3d barrier and stop image generation if the image cache was marked
 	void IssueBarrier(DkBarrier mode, u32 invalidate_flags);
+	// Binds target 0's blend state with the destination alpha factor it asks for.
+	void BindBlendState(const DkBlendState& state);
 	// drako3d runs copies (uploads, image copies, blits, readbacks) on Ampere's copy engine, concurrently with the 3D
 	// engine: only a full barrier orders the two, in both directions. No-ops on the Switch, where copies stay in order.
 	__fi void BeforeCopyEngine() // before every copy, blit, upload or readback
