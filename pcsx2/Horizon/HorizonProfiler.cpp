@@ -1158,7 +1158,6 @@ void HorizonProfiler::Start(float seconds)
 	AddRegion("VIF1 dynarec", "VIF1", VIF1recOffset, VIF1recSize);
 	AddRegion("microVU0", "VU0", mVU0recOffset, mVU0recSize);
 	AddRegion("microVU1", "VU1", mVU1recOffset, mVU1recSize);
-	AddRegion("VIF unpack", "VIFU", VIFUnpackRecOffset, VIFUnpackRecSize);
 	AddRegion("GS software JIT", "SW", SWrecOffset, SWrecSize);
 
 	std::time_t now = std::time(nullptr);
