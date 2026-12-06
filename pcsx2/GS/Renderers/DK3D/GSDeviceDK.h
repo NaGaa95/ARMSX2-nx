@@ -179,6 +179,8 @@ private:
 	void IssueBarrier(DkBarrier mode, u32 invalidate_flags);
 	// Binds target 0's blend state with the destination alpha factor it asks for.
 	void BindBlendState(const DkBlendState& state);
+	// Before a draw with a depth target: keeps Zcull off the draws whose shader writes the depth (Switch only).
+	void SetZcullForDraw(bool shader_depth);
 	// drako3d runs copies (uploads, image copies, blits, readbacks) on Ampere's copy engine, concurrently with the 3D
 	// engine: only a full barrier orders the two, in both directions. No-ops on the Switch, where copies stay in order.
 	__fi void BeforeCopyEngine() // before every copy, blit, upload or readback
@@ -372,6 +374,9 @@ private:
 
 	DkFence m_readback_fence{};
 	bool m_readback_pending = false;
+	// ZcullRegion is off; Zcull missed a depth write since its last invalidate
+	bool m_zcull_region_off = false;
+	bool m_zcull_stale = false;
 
 	// Queue submissions made and known finished, counted together
 	u64 m_submitted_serial = 0;

@@ -757,9 +757,12 @@ bool GSDeviceDK::CreateDeviceObjects()
 	// Graphics and computre queue
 	DkQueueMaker queue_maker;
 	dkQueueMakerDefaults(&queue_maker, m_device);
-	// No Zcull: its tile depth goes stale when depth is copied or switched between targets and its invalidate does not
-	// reset it, so whole tiles of later depth tests go wrong (Dark Cloud 2's lighting).
-	queue_maker.flags = DkQueueFlags_Graphics | DkQueueFlags_Compute | DkQueueFlags_DisableZcull;
+	queue_maker.flags = DkQueueFlags_Graphics | DkQueueFlags_Compute;
+#ifdef __SWITCH2__
+	// No Zcull: its tile depth goes stale when a shader or a copy writes the depth, so whole tiles of later depth tests
+	// go wrong (Dark Cloud 2's lighting). The Switch keeps it and steps around those writes: SetZcullForDraw.
+	queue_maker.flags |= DkQueueFlags_DisableZcull;
+#endif
 #ifdef ARMSX2_NX
 	// LSFG 2x's compute passes need more scratch than the default.
 	SwitchLSFG_Configure(true);
@@ -768,6 +771,7 @@ bool GSDeviceDK::CreateDeviceObjects()
 #endif
 	Horizon::Breadcrumb("DK3D: dkQueueCreate");
 	m_queue = dkQueueCreate(&queue_maker);
+	m_zcull_region_off = m_zcull_stale = false;
 	if (!m_queue)
 		return false;
 	Horizon::Breadcrumb("DK3D: queue created");
@@ -901,6 +905,32 @@ void GSDeviceDK::BindBlendState(const DkBlendState& state)
 	const u32 factor = static_cast<u32>(state.dstAlphaBlendFactor);
 	const u32 words[2] = {0x20010786u, (factor & 0x1Fu) | ((factor & 0x20u) ? 0xC000u : 0u)};
 	dkCmdBufReplayCmds(m_cmdbuf, words, 2);
+#endif
+}
+
+void GSDeviceDK::SetZcullForDraw(bool shader_depth)
+{
+#ifndef __SWITCH2__
+	// Zcull keeps a depth per tile, taken from the triangles, and passes or rejects whole tiles of later draws on it.
+	// It cannot follow a depth the shader writes (floored or clamped draws, depth converts) or one the copy engine
+	// writes, and deko3d does nothing about either. Those draws run with its region off (0x3F, what a queue made
+	// without Zcull has), and it is invalidated before the next draw that uses it: with 0x19, as deko3d does when the
+	// depth target changes. dkCmdBufBarrier's DkInvalidateFlags_Zcull writes 0, which does nothing.
+	u32 words[2];
+	u32 count = 0;
+	if (shader_depth != m_zcull_region_off)
+	{
+		m_zcull_region_off = shader_depth;
+		words[count++] = (4u << 29) | ((shader_depth ? 0x3Fu : 0u) << 16) | 0x564u; // ZcullRegion
+	}
+	if (!shader_depth && m_zcull_stale)
+	{
+		m_zcull_stale = false;
+		words[count++] = (4u << 29) | (0x19u << 16) | 0x4B2u; // InvalidateZcull
+	}
+	if (count)
+		dkCmdBufReplayCmds(m_cmdbuf, words, count);
+	m_zcull_stale |= shader_depth;
 #endif
 }
 
@@ -1270,6 +1300,8 @@ void GSDeviceDK::DoStretchRectImpl(GSTextureDK* sTex, const GSVector4& sRect, GS
 	dkCmdBufBindVtxBufferState(m_cmdbuf, &buffer_state, 1);
 	dkCmdBufBindVtxBuffer(m_cmdbuf, 0, vertex_addr, sizeof(vertices));
 	WaitForCopyEngine();
+	if (depth_output)
+		SetZcullForDraw(true);
 	dkCmdBufDraw(m_cmdbuf, DkPrimitive_TriangleStrip, 4, 1, 0, 0);
 	g_perfmon.Put(GSPerfMon::DrawCalls, 1);
 
@@ -2577,6 +2609,8 @@ void GSDeviceDK::DoCopyRect(GSTexture* sTex, GSTexture* dTex, const GSVector4i& 
 	const DkImageRect dst_rect = {dx, dy, 0, static_cast<u32>(width), static_cast<u32>(height), 1};
 	BeforeCopyEngine();
 	dkCmdBufCopyImage(m_cmdbuf, &src_view, &src_rect, &dst_view, &dst_rect, 0);
+	if (dst->IsDepth())
+		m_zcull_stale = true;
 
 	dst->SetState(GSTexture::State::Dirty);
 	dst->SetWriteGen(m_gpu_write_gen);
@@ -3084,6 +3118,9 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 		m_hw_last_has_tex = has_tex;
 		m_hw_uniforms_valid = true;
 	}
+
+	if (has_ds)
+		SetZcullForDraw(tfx_variant == TfxVariantUberDepth);
 
 	BindHWGeometry(config);
 	const DkPrimitive primitive = GetTfxPrimitive(config.topology);
