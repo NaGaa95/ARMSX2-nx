@@ -17,6 +17,15 @@ layout (std140, binding = 0) uniform cb
 	vec3 pad;
 };
 
+// A page number as its column and row in a buffer `pages` wide. Not n % pages and n / pages: the compiler turns an
+// integer division by a uniform into a multiply by a float reciprocal, which is not exact (with one page per row,
+// every page but the first read past the source). Half a page in, the quotient is far from both neighbours.
+uvec2 page_column_row(uint n, uint pages)
+{
+	uint row = uint((float(n) + 0.5f) / float(pages));
+	return uvec2(n - row * pages, row);
+}
+
 void convert_rgba_8i()
 {
 	// Convert a RGBA texture into a 8 bits packed texture
@@ -32,7 +41,7 @@ void convert_rgba_8i()
 	// Compensate for differing page pitch
 	uvec2 block_xy = coord / uvec2(64u, 32u);
 	uint block_num = (block_xy.y * (DBW / 128u)) + block_xy.x;
-	uvec2 block_offset = uvec2((block_num % (SBW / 64u)) * 64u, (block_num / (SBW / 64u)) * 32u);
+	uvec2 block_offset = page_column_row(block_num, SBW / 64u) * uvec2(64u, 32u);
 	coord = (coord % uvec2(64u, 32u)) + block_offset;
 
 	// Apply offset to cols 1 and 2
@@ -122,7 +131,7 @@ void convert_rgb5a1_8i()
 
 	uvec2 block_xy = coord / uvec2(64u, 64u);
 	uint block_num = (block_xy.y * (DBW / 128u)) + block_xy.x;
-	uvec2 block_offset = uvec2((block_num % (SBW / 64u)) * 64u, (block_num / (SBW / 64u)) * 64u);
+	uvec2 block_offset = page_column_row(block_num, SBW / 64u) * uvec2(64u, 64u);
 	coord = (coord % uvec2(64u, 64u)) + block_offset;
 
 	uint is_col23 = pos.y & 4u;
