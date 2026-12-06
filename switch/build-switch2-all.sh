@@ -3,7 +3,7 @@
 # them, switch/launcher/armsx2-nx2.nro, copied with its SHA-256 to the release folder. Run it from MSYS2's bash.
 #
 # Usage: switch/build-switch2-all.sh
-# Environment: BUILD_JOBS (all cores), ARMSX2_VERSION (1.0.1), RELEASE_DIR (build-switch2-release), SKIP_CORES (1:
+# Environment: BUILD_JOBS (all cores), ARMSX2_VERSION (1.0.2), RELEASE_DIR (build-switch2-release), SKIP_CORES (1:
 #              embed the cores already built in build-switch2-drako3d, build-switch2-vulkan and build-switch2-opengl), and
 #              ARMSX2_SWITCH2_MESA_SDK_ZIP (see switch/build-switch2.sh).
 set -euo pipefail
@@ -14,7 +14,7 @@ export PATH="/usr/bin:/bin:${PATH:-}"
 export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export BUILD_JOBS="${BUILD_JOBS:-$(nproc)}"
-export ARMSX2_VERSION="${ARMSX2_VERSION:-1.0.1}"
+export ARMSX2_VERSION="${ARMSX2_VERSION:-1.0.2}"
 RELEASE_DIR="${RELEASE_DIR:-${ROOT}/build-switch2-release}"
 case "${BUILD_JOBS}" in
 	''|*[!0-9]*|0) echo "BUILD_JOBS must be a positive integer" >&2; exit 2 ;;
