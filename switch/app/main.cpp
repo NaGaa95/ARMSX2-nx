@@ -26,6 +26,7 @@
 #include "HorizonException.h"
 #include "HorizonHost.h"
 #include "HorizonThreadWrap.h"
+#include "SwitchInput.h"
 #ifdef YADOKARI_USB_STORAGE
 #include "HorizonUsbStorage.h"
 #endif
@@ -109,8 +110,9 @@ namespace
 
 	constexpr u64 INPUT_POLL_NS = 16'000'000ULL;
 	constexpr float STICK_DEADZONE = 0.15f;
-	constexpr u32 NUM_LOCAL_PLAYERS = 8;
+	constexpr u32 NUM_LOCAL_PLAYERS = SwitchInput::NUM_PLAYERS;
 	static_assert(NUM_LOCAL_PLAYERS == Pad::NUM_CONTROLLER_PORTS);
+	static_assert(NUM_LOCAL_PLAYERS == std::size(SwitchSettings::PAD_BINDINGS[0].keys));
 	std::string s_launch_image;
 	// A mod's ELF, booted with the game's disc inserted (VMBootParameters::elf_override).
 	std::string s_launch_elf;
@@ -547,7 +549,7 @@ namespace
 	static_assert(std::size(PS2_BUTTONS) == std::size(SwitchSettings::PAD_BINDINGS));
 	static_assert(std::size(SWITCH_BUTTONS) == std::size(SwitchSettings::C_npad));
 	std::array<std::array<std::atomic<u64>, std::size(PS2_BUTTONS)>, NUM_LOCAL_PLAYERS> s_pad_buttons{};
-	std::array<std::atomic<u32>, NUM_LOCAL_PLAYERS> s_pad_vibration{};
+	SwitchInput::PadPorts s_pad_ports;
 	std::atomic<u64> s_turbo_toggle_mask{0};
 
 	u64 GetTurboToggleMask(std::string_view binding)
@@ -596,28 +598,6 @@ namespace
 			}
 		}
 		SendRumble(device, strength);
-	}
-
-	// GameShare: the guest's controller drives its player (controller 2, or controller 1 when the roles are swapped)
-	// and the console's controllers the other one in order
-	struct PlayerSource
-	{
-		bool guest;
-		u32 slot;
-	};
-
-	PlayerSource GetPlayerSource(u32 player)
-	{
-#ifdef __SWITCH2__
-		if (!nx2GameShareActive())
-			return {false, player};
-		const u32 guest_player = nx2GameShareSwapRoles() ? 0 : 1;
-		if (player == guest_player)
-			return {true, 0};
-		return {false, player < guest_player ? player : player - 1};
-#else
-		return {false, player};
-#endif
 	}
 
 	std::array<PadState, NUM_LOCAL_PLAYERS> s_pads;
@@ -675,8 +655,7 @@ namespace
 		if (!Horizon::PinCallingThreadToCore3())
 			Horizon::ReserveCore3ForCallingThread();
 		bool was_captured = false;
-		u64 previous_hotkey_held = 0;
-		u64 previous_hotkey_mask = 0;
+		SwitchInput::TurboHotkey turbo;
 		std::array<RumbleDevice, NUM_LOCAL_PLAYERS> rumble{};
 #ifdef __SWITCH2__
 		u64 guest_held_before = 0;
@@ -700,19 +679,19 @@ namespace
 			const u64 guest_held = nx2GameShareGetGuestInput(&guest) ? guest.buttons : 0;
 			const u64 guest_down = guest_held & ~guest_held_before;
 			guest_held_before = guest_held;
+			const u32 guest_pad = nx2GameShareActive() ? (nx2GameShareSwapRoles() ? 0 : 1) : SwitchInput::NO_PAD;
 #else
 			constexpr u64 guest_held = 0, guest_down = 0;
+			constexpr u32 guest_pad = SwitchInput::NO_PAD;
 #endif
 			const bool captured =
 				SwitchQuickMenu::CaptureInput(held[0] | guest_held, padGetButtonsDown(&s_pads[0]) | guest_down);
 			const VMState state = VMManager::GetState();
 			// Use native input from physical player 1. Run the limiter change on the CPU thread.
 			// Require a fresh press after changing the binding or leaving the quick menu.
-			const u64 turbo_mask = s_turbo_toggle_mask.load(std::memory_order_relaxed);
-			const u64 physical_held = held[0];
-			const bool turbo_pressed = turbo_mask && (physical_held & turbo_mask) == turbo_mask;
-			if (turbo_pressed && previous_hotkey_mask == turbo_mask &&
-				(previous_hotkey_held & turbo_mask) != turbo_mask && !captured && !was_captured && state == VMState::Running)
+			const bool turbo_pressed = turbo.Update(held[0], s_turbo_toggle_mask.load(std::memory_order_relaxed));
+			held[0] &= ~turbo.consumed;
+			if (turbo_pressed && !captured && !was_captured && state == VMState::Running)
 			{
 				Host::RunOnCPUThread([]() {
 					if (VMManager::GetState() == VMState::Running)
@@ -720,43 +699,28 @@ namespace
 							LimiterModeType::Nominal : LimiterModeType::Turbo);
 				});
 			}
-			previous_hotkey_held = physical_held;
-			previous_hotkey_mask = turbo_mask;
-			// A bound hotkey is reserved while its full button/chord is held; do not send it to the game.
-			if (turbo_pressed)
-				held[0] &= ~turbo_mask;
-			if ((!captured && state == VMState::Running) || (captured && !was_captured && VMManager::HasValidVM()))
-			{
-				for (u32 player = 0; player < NUM_LOCAL_PLAYERS; player++)
-				{
-					const PlayerSource source = GetPlayerSource(player);
-#ifdef __SWITCH2__
-					if (source.guest)
-						FeedGamePad(player, guest_held, {guest.stick[0], guest.stick[1]}, {guest.stick[2], guest.stick[3]},
-							captured);
-					else
-#endif
-						FeedGamePad(player, s_pads[source.slot], held[source.slot], captured);
-				}
-			}
-			std::array<u32, NUM_LOCAL_PLAYERS> slot_rumble{};
-			for (u32 player = 0; player < NUM_LOCAL_PLAYERS; ++player)
-			{
-				const u32 strength =
-					captured || state != VMState::Running ? 0 : s_pad_vibration[player].load(std::memory_order_relaxed);
-				const PlayerSource source = GetPlayerSource(player);
-				if (!source.guest)
-					slot_rumble[source.slot] = strength;
-#ifdef __SWITCH2__
-				else if (strength != guest_rumble)
-				{
-					nx2GameShareSetGuestRumble((strength & 0xFFFF) / 65535.0f, (strength >> 16) / 65535.0f);
-					guest_rumble = strength;
-				}
-#endif
-			}
+			// Use one routing snapshot for both directions, including after a GameShare role swap.
+			const auto routes = s_pad_ports.GetRoutes(guest_pad);
+			const bool playing = !captured && state == VMState::Running;
+			const bool feed = playing || (captured && !was_captured && VMManager::HasValidVM());
 			for (u32 slot = 0; slot < NUM_LOCAL_PLAYERS; ++slot)
-				PollPadRumble(rumble[slot], s_pads[slot], slot, slot_rumble[slot]);
+			{
+				const u32 player = routes.local[slot];
+				if (feed && player != SwitchInput::NO_PAD)
+					FeedGamePad(player, s_pads[slot], held[slot], captured);
+				PollPadRumble(rumble[slot], s_pads[slot], slot, playing ? s_pad_ports.GetRumble(player) : 0);
+			}
+#ifdef __SWITCH2__
+			if (feed && routes.guest != SwitchInput::NO_PAD)
+				FeedGamePad(routes.guest, guest_held, {guest.stick[0], guest.stick[1]}, {guest.stick[2], guest.stick[3]},
+					captured);
+			const u32 strength = playing ? s_pad_ports.GetRumble(routes.guest) : 0;
+			if (strength != guest_rumble)
+			{
+				nx2GameShareSetGuestRumble((strength & 0xFFFF) / 65535.0f, (strength >> 16) / 65535.0f);
+				guest_rumble = strength;
+			}
+#endif
 			was_captured = captured;
 
 			svcSleepThread(INPUT_POLL_NS);
@@ -794,8 +758,13 @@ void HorizonHost::LoadPadBindings(const SettingsInterface& settings)
 {
 	s_turbo_toggle_mask.store(GetTurboToggleMask(settings.GetStringValue("Switch", "TurboToggle", "None")),
 		std::memory_order_relaxed);
+	u32 connected = 0;
 	for (u32 player = 0; player < NUM_LOCAL_PLAYERS; ++player)
 	{
+		// Pad::LoadConfig has already resolved disabled multitaps and per-game overrides.
+		if (!Pad::HasConnectedPad(player))
+			continue;
+		connected |= 1u << player;
 		const std::string section = Pad::GetConfigSection(player);
 		for (size_t i = 0; i < std::size(SwitchSettings::PAD_BINDINGS); ++i)
 		{
@@ -811,14 +780,13 @@ void HorizonHost::LoadPadBindings(const SettingsInterface& settings)
 			s_pad_buttons[player][i].store(SWITCH_BUTTONS[button - std::begin(SwitchSettings::C_npad)], std::memory_order_relaxed);
 		}
 	}
+	s_pad_ports.SetConnected(connected);
 }
 
 void HorizonHost::SetPadVibration(unsigned player, float low, float high)
 {
-	if (player >= s_pad_vibration.size())
-		return;
 	const auto strength = [](float value) { return static_cast<u32>(std::lround(std::clamp(value, 0.0f, 1.0f) * 65535.0f)); };
-	s_pad_vibration[player].store(strength(low) | (strength(high) << 16), std::memory_order_relaxed);
+	s_pad_ports.SetRumble(player, strength(low) | (strength(high) << 16));
 }
 
 void Host::CommitBaseSettingChanges()

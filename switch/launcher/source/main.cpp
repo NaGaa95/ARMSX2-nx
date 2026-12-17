@@ -3984,7 +3984,7 @@ static const char *settingsScreenDescription(int screen) {
     case SCR_FRAMERATE:
       return "VSync and frame pacing, normal, fast-forward and slow-motion speeds, and the base NTSC and PAL rates.";
     case SCR_CONTROLLER:
-      return "Stick, pressure and vibration settings, and the button layout of each controller.";
+      return "Switch controllers fill connected PS2 slots in order (1A, 2A, 1B through 1D, then 2B through 2D).";
     case SCR_PAD1:
     case SCR_PAD2:
     case SCR_PAD3:
@@ -3995,7 +3995,7 @@ static const char *settingsScreenDescription(int screen) {
     case SCR_PAD8:
       return "Stick, pressure and vibration settings, then the Switch button each PS2 button is read from.";
     case SCR_HOTKEYS:
-      return "Player 1 shortcut for toggling normal and fast-forward speeds. The bound button or chord is reserved while held.";
+      return "The first local controller toggles fast-forward. After a shortcut, release all its buttons before using them again.";
     case SCR_SYSTEM:
       return "Memory cards, save state backups and autosaves, the BIOS and boot, and network and hard disk emulation.";
     case SCR_BOOT:
