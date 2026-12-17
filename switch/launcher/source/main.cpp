@@ -4190,6 +4190,12 @@ static void optActivate(const Opt &o,const SDL_FRect &row) {
 
 static int s_setSel[2][SCR_COUNT]{};
 static bool optVisible(const Opt &o) {
+  if(o.type==OT_SUBMENU){
+    if(const char *key=MultitapKeyForControllerScreen(o.sub)){
+      const char *value=iniGet(key,"false");
+      return !strcmp(value,"true")||!strcmp(value,"1");
+    }
+  }
   if(!o.key) return true;
   const bool fixedMode=strcmp(iniGet(FRAMEGEN_MODE_KEY,"adaptive"),"fixed")==0;
   if(!strcmp(o.key,FRAMEGEN_MULTIPLIER_KEY)) return fixedMode;

@@ -1099,9 +1099,6 @@ namespace
 				return SettingsRows(SCR_AUDIO);
 			case TAB_INPUT:
 			{
-				const Opt& type = *FindOption(PAD2_TYPE_KEY);
-				const std::string pad2 = ReadOption(type);
-				const auto connected = std::find_if(type.ch, type.ch + type.nch, [&](const Choice& choice) { return pad2 == choice.val; });
 #ifdef __SWITCH2__
 				// GameShare: which controller the other console plays, this console's taking the other one
 				if (nx2GameShareActive())
@@ -1113,10 +1110,31 @@ namespace
 					rows.push_back(std::move(row));
 				}
 #endif
+				// Use the session settings layer, like the other live input settings.
+				for (const char* key : {MULTITAP_PORT1_KEY, MULTITAP_PORT2_KEY})
+				{
+					Row row = OptionRow(*FindOption(key));
+					row.disabled = ArcadeInput::IsActive() || MemcardBusy::IsBusy();
+					row.detail = "For this session. Some games may need a restart to detect a changed multitap. "
+						"Do not change during memory card access.";
+					rows.push_back(std::move(row));
+				}
 				rows.push_back(ScreenLink(SCR_PAD1, "DualShock 2"));
-				rows.push_back(ScreenLink(SCR_PAD2, connected != type.ch + type.nch ? connected->label : pad2));
-				for (int screen : {SCR_PAD3, SCR_PAD4, SCR_PAD5, SCR_PAD6, SCR_PAD7, SCR_PAD8, SCR_HOTKEYS})
-					rows.push_back(ScreenLink(screen));
+				for (const int screen : {SCR_PAD2, SCR_PAD3, SCR_PAD4, SCR_PAD5, SCR_PAD6, SCR_PAD7, SCR_PAD8})
+				{
+					if (const char* key = MultitapKeyForControllerScreen(screen))
+					{
+						if (ReadOption(*FindOption(key)) != "true")
+							continue;
+					}
+					// The configured virtual controller type, not the physical HID connection.
+					const Opt& type = g_screens[screen].opts[0];
+					const std::string value = ReadOption(type);
+					const auto choice = std::find_if(type.ch, type.ch + type.nch,
+						[&](const Choice& entry) { return value == entry.val; });
+					rows.push_back(ScreenLink(screen, choice != type.ch + type.nch ? choice->label : value));
+				}
+				rows.push_back(ScreenLink(SCR_HOTKEYS));
 				break;
 			}
 		}

@@ -433,17 +433,31 @@ inline constexpr Choice C_turbo_hotkey[] = {
 inline constexpr Opt S_hotkeys[] = {
   O_CHOICE("Toggle fast forward (player 1)", TURBO_HOTKEY_KEY, C_turbo_hotkey, "None"),
 };
+inline constexpr char MULTITAP_PORT1_KEY[] = "Pad/MultitapPort1";
+inline constexpr char MULTITAP_PORT2_KEY[] = "Pad/MultitapPort2";
+
+// The extra controller pages belong to their respective emulated multitap.
+// A null key means that the page is always available.
+inline constexpr const char* MultitapKeyForControllerScreen(int screen)
+{
+  switch (screen) {
+    case SCR_PAD3: case SCR_PAD4: case SCR_PAD5: return MULTITAP_PORT1_KEY;
+    case SCR_PAD6: case SCR_PAD7: case SCR_PAD8: return MULTITAP_PORT2_KEY;
+    default: return nullptr;
+  }
+}
+
 inline constexpr Opt S_controller[] = {
-  O_BOOT("Multitap port 1", "Pad/MultitapPort1", C_bool, "false"),
-  O_BOOT("Multitap port 2", "Pad/MultitapPort2", C_bool, "false"),
+  O_BOOL("Multitap port 1", MULTITAP_PORT1_KEY, "false"),
+  O_BOOL("Multitap port 2", MULTITAP_PORT2_KEY, "false"),
   O_SUB("Controller 1", SCR_PAD1),
   O_SUB("Controller 2", SCR_PAD2),
-  O_SUB("Controller 1B", SCR_PAD3),
-  O_SUB("Controller 1C", SCR_PAD4),
-  O_SUB("Controller 1D", SCR_PAD5),
-  O_SUB("Controller 2B", SCR_PAD6),
-  O_SUB("Controller 2C", SCR_PAD7),
-  O_SUB("Controller 2D", SCR_PAD8),
+  O_SUB("Controller 3 (1B)", SCR_PAD3),
+  O_SUB("Controller 4 (1C)", SCR_PAD4),
+  O_SUB("Controller 5 (1D)", SCR_PAD5),
+  O_SUB("Controller 6 (2B)", SCR_PAD6),
+  O_SUB("Controller 7 (2C)", SCR_PAD7),
+  O_SUB("Controller 8 (2D)", SCR_PAD8),
   O_SUB("Hotkeys", SCR_HOTKEYS),
 #ifdef __SWITCH2__
   O_BOOT("GameShare player", GAMESHARE_SWAP_KEY, C_gameshare_player, "false"),
@@ -670,12 +684,12 @@ inline constexpr Screen g_screens[SCR_COUNT] = {
   MakeScreen("Network and HDD", S_network),
   MakeScreen("Achievement options", S_ra_advanced),
   MakeScreen("Frame generation", S_framegen),
-  MakeScreen("Controller 1B", S_pad3),
-  MakeScreen("Controller 1C", S_pad4),
-  MakeScreen("Controller 1D", S_pad5),
-  MakeScreen("Controller 2B", S_pad6),
-  MakeScreen("Controller 2C", S_pad7),
-  MakeScreen("Controller 2D", S_pad8),
+  MakeScreen("Controller 3 (1B)", S_pad3),
+  MakeScreen("Controller 4 (1C)", S_pad4),
+  MakeScreen("Controller 5 (1D)", S_pad5),
+  MakeScreen("Controller 6 (2B)", S_pad6),
+  MakeScreen("Controller 7 (2C)", S_pad7),
+  MakeScreen("Controller 8 (2D)", S_pad8),
   MakeScreen("Hotkeys", S_hotkeys),
 };
 
