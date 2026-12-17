@@ -22,7 +22,7 @@
 #include <unistd.h>
 
 #ifndef ARMSX2NX_RELEASE_VERSION
-#define ARMSX2NX_RELEASE_VERSION "1.0.3"
+#define ARMSX2NX_RELEASE_VERSION "1.0.4"
 #endif
 
 namespace
