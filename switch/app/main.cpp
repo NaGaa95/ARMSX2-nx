@@ -109,7 +109,8 @@ namespace
 
 	constexpr u64 INPUT_POLL_NS = 16'000'000ULL;
 	constexpr float STICK_DEADZONE = 0.15f;
-	constexpr u32 NUM_LOCAL_PLAYERS = 2;
+	constexpr u32 NUM_LOCAL_PLAYERS = 8;
+	static_assert(NUM_LOCAL_PLAYERS == Pad::NUM_CONTROLLER_PORTS);
 	std::string s_launch_image;
 	// A mod's ELF, booted with the game's disc inserted (VMBootParameters::elf_override).
 	std::string s_launch_elf;
@@ -547,6 +548,16 @@ namespace
 	static_assert(std::size(SWITCH_BUTTONS) == std::size(SwitchSettings::C_npad));
 	std::array<std::array<std::atomic<u64>, std::size(PS2_BUTTONS)>, NUM_LOCAL_PLAYERS> s_pad_buttons{};
 	std::array<std::atomic<u32>, NUM_LOCAL_PLAYERS> s_pad_vibration{};
+	std::atomic<u64> s_turbo_toggle_mask{0};
+
+	u64 GetTurboToggleMask(std::string_view binding)
+	{
+		if (binding == "StickR") return HidNpadButton_StickR;
+		if (binding == "StickL") return HidNpadButton_StickL;
+		if (binding == "StickL+StickR") return HidNpadButton_StickL | HidNpadButton_StickR;
+		if (binding == "ZL+ZR+StickR") return HidNpadButton_ZL | HidNpadButton_ZR | HidNpadButton_StickR;
+		return 0;
+	}
 
 	struct RumbleDevice
 	{
@@ -664,6 +675,8 @@ namespace
 		if (!Horizon::PinCallingThreadToCore3())
 			Horizon::ReserveCore3ForCallingThread();
 		bool was_captured = false;
+		u64 previous_hotkey_held = 0;
+		u64 previous_hotkey_mask = 0;
 		std::array<RumbleDevice, NUM_LOCAL_PLAYERS> rumble{};
 #ifdef __SWITCH2__
 		u64 guest_held_before = 0;
@@ -693,6 +706,25 @@ namespace
 			const bool captured =
 				SwitchQuickMenu::CaptureInput(held[0] | guest_held, padGetButtonsDown(&s_pads[0]) | guest_down);
 			const VMState state = VMManager::GetState();
+			// Use native input from physical player 1. Run the limiter change on the CPU thread.
+			// Require a fresh press after changing the binding or leaving the quick menu.
+			const u64 turbo_mask = s_turbo_toggle_mask.load(std::memory_order_relaxed);
+			const u64 physical_held = held[0];
+			const bool turbo_pressed = turbo_mask && (physical_held & turbo_mask) == turbo_mask;
+			if (turbo_pressed && previous_hotkey_mask == turbo_mask &&
+				(previous_hotkey_held & turbo_mask) != turbo_mask && !captured && !was_captured && state == VMState::Running)
+			{
+				Host::RunOnCPUThread([]() {
+					if (VMManager::GetState() == VMState::Running)
+						VMManager::SetLimiterMode(VMManager::GetLimiterMode() == LimiterModeType::Turbo ?
+							LimiterModeType::Nominal : LimiterModeType::Turbo);
+				});
+			}
+			previous_hotkey_held = physical_held;
+			previous_hotkey_mask = turbo_mask;
+			// A bound hotkey is reserved while its full button/chord is held; do not send it to the game.
+			if (turbo_pressed)
+				held[0] &= ~turbo_mask;
 			if ((!captured && state == VMState::Running) || (captured && !was_captured && VMManager::HasValidVM()))
 			{
 				for (u32 player = 0; player < NUM_LOCAL_PLAYERS; player++)
@@ -740,8 +772,10 @@ namespace
 	void StartInputPolling()
 	{
 		padConfigureInput(NUM_LOCAL_PLAYERS, HidNpadStyleSet_NpadStandard);
+		INFO_LOG("Switch: configured {} physical controller slots (multitap build)", NUM_LOCAL_PLAYERS);
 		padInitializeDefault(&s_pads[0]);
-		padInitialize(&s_pads[1], HidNpadIdType_No2);
+		for (u32 player = 1; player < NUM_LOCAL_PLAYERS; ++player)
+			padInitialize(&s_pads[player], static_cast<HidNpadIdType>(HidNpadIdType_No1 + player));
 
 		s_input_stop.store(false, std::memory_order_relaxed);
 		s_input_thread = std::thread(InputPollLoop);
@@ -758,6 +792,8 @@ namespace
 
 void HorizonHost::LoadPadBindings(const SettingsInterface& settings)
 {
+	s_turbo_toggle_mask.store(GetTurboToggleMask(settings.GetStringValue("Switch", "TurboToggle", "None")),
+		std::memory_order_relaxed);
 	for (u32 player = 0; player < NUM_LOCAL_PLAYERS; ++player)
 	{
 		const std::string section = Pad::GetConfigSection(player);

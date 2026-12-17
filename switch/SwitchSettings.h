@@ -132,26 +132,26 @@ inline constexpr Choice C_npad[] = {
   {"D-pad up","Up"}, {"D-pad down","Down"}, {"D-pad left","Left"}, {"D-pad right","Right"},
 };
 // The core's pad poller uses these indices for the corresponding DualShock 2 buttons.
-struct PadBinding { const char *label, *keys[2], *default_button; };
+struct PadBinding { const char *label, *keys[8], *default_button; };
 inline constexpr PadBinding PAD_BINDINGS[] = {
-  {"Pressure modifier", {"Pad1/SwitchPressure","Pad2/SwitchPressure"}, "None"},
-  {"D-pad up",           {"Pad1/SwitchUp","Pad2/SwitchUp"}, "Up"},
-  {"D-pad down",         {"Pad1/SwitchDown","Pad2/SwitchDown"}, "Down"},
-  {"D-pad left",         {"Pad1/SwitchLeft","Pad2/SwitchLeft"}, "Left"},
-  {"D-pad right",        {"Pad1/SwitchRight","Pad2/SwitchRight"}, "Right"},
-  {"Triangle",          {"Pad1/SwitchTriangle","Pad2/SwitchTriangle"}, "X"},
-  {"Circle",            {"Pad1/SwitchCircle","Pad2/SwitchCircle"}, "A"},
-  {"Cross",             {"Pad1/SwitchCross","Pad2/SwitchCross"}, "B"},
-  {"Square",            {"Pad1/SwitchSquare","Pad2/SwitchSquare"}, "Y"},
-  {"Select",            {"Pad1/SwitchSelect","Pad2/SwitchSelect"}, "Minus"},
-  {"Start",             {"Pad1/SwitchStart","Pad2/SwitchStart"}, "Plus"},
-  {"L1",                {"Pad1/SwitchL1","Pad2/SwitchL1"}, "L"},
-  {"R1",                {"Pad1/SwitchR1","Pad2/SwitchR1"}, "R"},
-  {"L2",                {"Pad1/SwitchL2","Pad2/SwitchL2"}, "ZL"},
-  {"R2",                {"Pad1/SwitchR2","Pad2/SwitchR2"}, "ZR"},
-  {"L3",                {"Pad1/SwitchL3","Pad2/SwitchL3"}, "StickL"},
-  {"R3",                {"Pad1/SwitchR3","Pad2/SwitchR3"}, "StickR"},
-  {"Analog button",     {"Pad1/SwitchAnalog","Pad2/SwitchAnalog"}, "None"},
+  {"Pressure modifier", {"Pad1/SwitchPressure","Pad2/SwitchPressure","Pad3/SwitchPressure","Pad4/SwitchPressure","Pad5/SwitchPressure","Pad6/SwitchPressure","Pad7/SwitchPressure","Pad8/SwitchPressure"}, "None"},
+  {"D-pad up",           {"Pad1/SwitchUp","Pad2/SwitchUp","Pad3/SwitchUp","Pad4/SwitchUp","Pad5/SwitchUp","Pad6/SwitchUp","Pad7/SwitchUp","Pad8/SwitchUp"}, "Up"},
+  {"D-pad down",         {"Pad1/SwitchDown","Pad2/SwitchDown","Pad3/SwitchDown","Pad4/SwitchDown","Pad5/SwitchDown","Pad6/SwitchDown","Pad7/SwitchDown","Pad8/SwitchDown"}, "Down"},
+  {"D-pad left",         {"Pad1/SwitchLeft","Pad2/SwitchLeft","Pad3/SwitchLeft","Pad4/SwitchLeft","Pad5/SwitchLeft","Pad6/SwitchLeft","Pad7/SwitchLeft","Pad8/SwitchLeft"}, "Left"},
+  {"D-pad right",        {"Pad1/SwitchRight","Pad2/SwitchRight","Pad3/SwitchRight","Pad4/SwitchRight","Pad5/SwitchRight","Pad6/SwitchRight","Pad7/SwitchRight","Pad8/SwitchRight"}, "Right"},
+  {"Triangle",          {"Pad1/SwitchTriangle","Pad2/SwitchTriangle","Pad3/SwitchTriangle","Pad4/SwitchTriangle","Pad5/SwitchTriangle","Pad6/SwitchTriangle","Pad7/SwitchTriangle","Pad8/SwitchTriangle"}, "X"},
+  {"Circle",            {"Pad1/SwitchCircle","Pad2/SwitchCircle","Pad3/SwitchCircle","Pad4/SwitchCircle","Pad5/SwitchCircle","Pad6/SwitchCircle","Pad7/SwitchCircle","Pad8/SwitchCircle"}, "A"},
+  {"Cross",             {"Pad1/SwitchCross","Pad2/SwitchCross","Pad3/SwitchCross","Pad4/SwitchCross","Pad5/SwitchCross","Pad6/SwitchCross","Pad7/SwitchCross","Pad8/SwitchCross"}, "B"},
+  {"Square",            {"Pad1/SwitchSquare","Pad2/SwitchSquare","Pad3/SwitchSquare","Pad4/SwitchSquare","Pad5/SwitchSquare","Pad6/SwitchSquare","Pad7/SwitchSquare","Pad8/SwitchSquare"}, "Y"},
+  {"Select",            {"Pad1/SwitchSelect","Pad2/SwitchSelect","Pad3/SwitchSelect","Pad4/SwitchSelect","Pad5/SwitchSelect","Pad6/SwitchSelect","Pad7/SwitchSelect","Pad8/SwitchSelect"}, "Minus"},
+  {"Start",             {"Pad1/SwitchStart","Pad2/SwitchStart","Pad3/SwitchStart","Pad4/SwitchStart","Pad5/SwitchStart","Pad6/SwitchStart","Pad7/SwitchStart","Pad8/SwitchStart"}, "Plus"},
+  {"L1",                {"Pad1/SwitchL1","Pad2/SwitchL1","Pad3/SwitchL1","Pad4/SwitchL1","Pad5/SwitchL1","Pad6/SwitchL1","Pad7/SwitchL1","Pad8/SwitchL1"}, "L"},
+  {"R1",                {"Pad1/SwitchR1","Pad2/SwitchR1","Pad3/SwitchR1","Pad4/SwitchR1","Pad5/SwitchR1","Pad6/SwitchR1","Pad7/SwitchR1","Pad8/SwitchR1"}, "R"},
+  {"L2",                {"Pad1/SwitchL2","Pad2/SwitchL2","Pad3/SwitchL2","Pad4/SwitchL2","Pad5/SwitchL2","Pad6/SwitchL2","Pad7/SwitchL2","Pad8/SwitchL2"}, "ZL"},
+  {"R2",                {"Pad1/SwitchR2","Pad2/SwitchR2","Pad3/SwitchR2","Pad4/SwitchR2","Pad5/SwitchR2","Pad6/SwitchR2","Pad7/SwitchR2","Pad8/SwitchR2"}, "ZR"},
+  {"L3",                {"Pad1/SwitchL3","Pad2/SwitchL3","Pad3/SwitchL3","Pad4/SwitchL3","Pad5/SwitchL3","Pad6/SwitchL3","Pad7/SwitchL3","Pad8/SwitchL3"}, "StickL"},
+  {"R3",                {"Pad1/SwitchR3","Pad2/SwitchR3","Pad3/SwitchR3","Pad4/SwitchR3","Pad5/SwitchR3","Pad6/SwitchR3","Pad7/SwitchR3","Pad8/SwitchR3"}, "StickR"},
+  {"Analog button",     {"Pad1/SwitchAnalog","Pad2/SwitchAnalog","Pad3/SwitchAnalog","Pad4/SwitchAnalog","Pad5/SwitchAnalog","Pad6/SwitchAnalog","Pad7/SwitchAnalog","Pad8/SwitchAnalog"}, "None"},
 };
 inline constexpr Choice C_rotation[] = {{"0°","0"}, {"90°","90"}, {"180°","180"}, {"270°","270"}};
 inline constexpr Choice C_tv[] = {{"Off","0"}, {"Scanlines","1"}, {"Diagonal","2"}, {"Triangular","3"},
@@ -186,7 +186,7 @@ inline constexpr Choice C_startPage[] = { {"Recent","recent"}, {"All games","all
 
 enum { SCR_GRAPHICS, SCR_DISPLAY, SCR_OSD, SCR_ENHANCE, SCR_GS_FIXES, SCR_AUDIO, SCR_EMU, SCR_ADVANCED,
        SCR_GAMEFIXES, SCR_FRAMERATE, SCR_CONTROLLER, SCR_SYSTEM, SCR_POST, SCR_TEXTURES, SCR_GS_ADVANCED,
-       SCR_CPU, SCR_PAD1, SCR_PAD2, SCR_BOOT, SCR_NETWORK, SCR_RA_ADVANCED, SCR_FRAMEGEN, SCR_COUNT };
+       SCR_CPU, SCR_PAD1, SCR_PAD2, SCR_BOOT, SCR_NETWORK, SCR_RA_ADVANCED, SCR_FRAMEGEN, SCR_PAD3, SCR_PAD4, SCR_PAD5, SCR_PAD6, SCR_PAD7, SCR_PAD8, SCR_HOTKEYS, SCR_COUNT };
 
 inline constexpr char UPSCALE_KEY[] = "EmuCore/GS/upscale_multiplier";
 inline constexpr Opt S_graphics[] = {
@@ -404,9 +404,26 @@ inline constexpr Opt S_advanced[] = {
 // GameShare (Minus on a game in the launcher): Player 2 gives the other console controller 2, Player 1 gives it
 // controller 1 and moves this console's controller to controller 2. The quick menu changes it during play.
 inline constexpr char GAMESHARE_SWAP_KEY[] = "Switch/GameShareSwap";
+inline constexpr char TURBO_HOTKEY_KEY[] = "Switch/TurboToggle";
+inline constexpr Choice C_turbo_hotkey[] = {
+  {"Unbound","None"}, {"Right stick click (R3)","StickR"}, {"Left stick click (L3)","StickL"},
+  {"L3 + R3","StickL+StickR"}, {"ZL + ZR + R3","ZL+ZR+StickR"},
+};
+inline constexpr Opt S_hotkeys[] = {
+  O_CHOICE("Toggle fast forward (player 1)", TURBO_HOTKEY_KEY, C_turbo_hotkey, "None"),
+};
 inline constexpr Opt S_controller[] = {
+  O_BOOT("Multitap port 1", "Pad/MultitapPort1", C_bool, "false"),
+  O_BOOT("Multitap port 2", "Pad/MultitapPort2", C_bool, "false"),
   O_SUB("Controller 1", SCR_PAD1),
   O_SUB("Controller 2", SCR_PAD2),
+  O_SUB("Controller 3 (1B)", SCR_PAD3),
+  O_SUB("Controller 4 (1C)", SCR_PAD4),
+  O_SUB("Controller 5 (1D)", SCR_PAD5),
+  O_SUB("Controller 6 (2B)", SCR_PAD6),
+  O_SUB("Controller 7 (2C)", SCR_PAD7),
+  O_SUB("Controller 8 (2D)", SCR_PAD8),
+  O_SUB("Hotkeys", SCR_HOTKEYS),
 #ifdef __SWITCH2__
   O_BOOT("GameShare player", GAMESHARE_SWAP_KEY, C_gameshare_player, "false"),
 #endif
@@ -428,6 +445,36 @@ inline constexpr Opt S_pad2_options[] = {
   O_CHOICE("Controller type", PAD2_TYPE_KEY, C_pad, "DualShock2"),
   PAD_OPTIONS("Pad2", PAD2_TYPE_KEY, "None"),
 };
+inline constexpr char PAD3_TYPE_KEY[] = "Pad3/Type";
+inline constexpr Opt S_pad3_options[] = {
+  O_CHOICE("Controller type", PAD3_TYPE_KEY, C_pad, "DualShock2"),
+  PAD_OPTIONS("Pad3", PAD3_TYPE_KEY, "None"),
+};
+inline constexpr char PAD4_TYPE_KEY[] = "Pad4/Type";
+inline constexpr Opt S_pad4_options[] = {
+  O_CHOICE("Controller type", PAD4_TYPE_KEY, C_pad, "DualShock2"),
+  PAD_OPTIONS("Pad4", PAD4_TYPE_KEY, "None"),
+};
+inline constexpr char PAD5_TYPE_KEY[] = "Pad5/Type";
+inline constexpr Opt S_pad5_options[] = {
+  O_CHOICE("Controller type", PAD5_TYPE_KEY, C_pad, "DualShock2"),
+  PAD_OPTIONS("Pad5", PAD5_TYPE_KEY, "None"),
+};
+inline constexpr char PAD6_TYPE_KEY[] = "Pad6/Type";
+inline constexpr Opt S_pad6_options[] = {
+  O_CHOICE("Controller type", PAD6_TYPE_KEY, C_pad, "DualShock2"),
+  PAD_OPTIONS("Pad6", PAD6_TYPE_KEY, "None"),
+};
+inline constexpr char PAD7_TYPE_KEY[] = "Pad7/Type";
+inline constexpr Opt S_pad7_options[] = {
+  O_CHOICE("Controller type", PAD7_TYPE_KEY, C_pad, "DualShock2"),
+  PAD_OPTIONS("Pad7", PAD7_TYPE_KEY, "None"),
+};
+inline constexpr char PAD8_TYPE_KEY[] = "Pad8/Type";
+inline constexpr Opt S_pad8_options[] = {
+  O_CHOICE("Controller type", PAD8_TYPE_KEY, C_pad, "DualShock2"),
+  PAD_OPTIONS("Pad8", PAD8_TYPE_KEY, "None"),
+};
 #undef PAD_OPTIONS
 
 template <std::size_t N>
@@ -444,6 +491,12 @@ constexpr auto MakePadScreen(const Opt (&settings)[N], std::size_t player, const
 }
 inline constexpr auto S_pad1 = MakePadScreen(S_pad1_options, 0, nullptr, nullptr);
 inline constexpr auto S_pad2 = MakePadScreen(S_pad2_options, 1, PAD2_TYPE_KEY, "None");
+inline constexpr auto S_pad3 = MakePadScreen(S_pad3_options, 2, PAD3_TYPE_KEY, "None");
+inline constexpr auto S_pad4 = MakePadScreen(S_pad4_options, 3, PAD4_TYPE_KEY, "None");
+inline constexpr auto S_pad5 = MakePadScreen(S_pad5_options, 4, PAD5_TYPE_KEY, "None");
+inline constexpr auto S_pad6 = MakePadScreen(S_pad6_options, 5, PAD6_TYPE_KEY, "None");
+inline constexpr auto S_pad7 = MakePadScreen(S_pad7_options, 6, PAD7_TYPE_KEY, "None");
+inline constexpr auto S_pad8 = MakePadScreen(S_pad8_options, 7, PAD8_TYPE_KEY, "None");
 inline constexpr Opt S_system[] = {
   O_BOOL("Memory card 1", "MemoryCards/Slot1_Enable", "true"),
   O_FILEG("Memory card 1 file", "MemoryCards/Slot1_Filename", "Mcd001.ps2", ".ps2,.mcd,.mc,.bin",
@@ -586,6 +639,13 @@ inline constexpr Screen g_screens[SCR_COUNT] = {
   MakeScreen("Network and HDD", S_network),
   MakeScreen("Achievement options", S_ra_advanced),
   MakeScreen("Frame generation", S_framegen),
+  MakeScreen("Controller 3 (1B)", S_pad3),
+  MakeScreen("Controller 4 (1C)", S_pad4),
+  MakeScreen("Controller 5 (1D)", S_pad5),
+  MakeScreen("Controller 6 (2B)", S_pad6),
+  MakeScreen("Controller 7 (2C)", S_pad7),
+  MakeScreen("Controller 8 (2D)", S_pad8),
+  MakeScreen("Hotkeys", S_hotkeys),
 };
 
 #undef O_CHOICE

@@ -1029,6 +1029,8 @@ namespace
 #endif
 				rows.push_back(ScreenLink(SCR_PAD1, "DualShock 2"));
 				rows.push_back(ScreenLink(SCR_PAD2, connected != type.ch + type.nch ? connected->label : pad2));
+				for (int screen : {SCR_PAD3, SCR_PAD4, SCR_PAD5, SCR_PAD6, SCR_PAD7, SCR_PAD8, SCR_HOTKEYS})
+					rows.push_back(ScreenLink(screen));
 				break;
 			}
 		}

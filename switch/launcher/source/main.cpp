@@ -385,7 +385,7 @@ static bool storeSave(Store &s, const char *path) {
 using namespace SwitchSettings;
 
 static bool emulatorSettingsKey(const std::string &key) {
-  static const char *const sections[]={"EmuCore","SPU2","Framerate","Achievements","Pad1","Pad2","MemoryCards",
+  static const char *const sections[]={"EmuCore","SPU2","Framerate","Achievements","Pad","Pad1","Pad2","Pad3","Pad4","Pad5","Pad6","Pad7","Pad8","MemoryCards",
                                        "Logging","Filenames","DEV9","Switch"};
   for(const char *section:sections){
     const size_t length=strlen(section);
@@ -3987,7 +3987,15 @@ static const char *settingsScreenDescription(int screen) {
       return "Stick, pressure and vibration settings, and the button layout of each controller.";
     case SCR_PAD1:
     case SCR_PAD2:
+    case SCR_PAD3:
+    case SCR_PAD4:
+    case SCR_PAD5:
+    case SCR_PAD6:
+    case SCR_PAD7:
+    case SCR_PAD8:
       return "Stick, pressure and vibration settings, then the Switch button each PS2 button is read from.";
+    case SCR_HOTKEYS:
+      return "Player 1 shortcut for toggling normal and fast-forward speeds. The bound button or chord is reserved while held.";
     case SCR_SYSTEM:
       return "Memory cards, save state backups and autosaves, the BIOS and boot, and network and hard disk emulation.";
     case SCR_BOOT:
