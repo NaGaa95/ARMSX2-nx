@@ -788,9 +788,11 @@ namespace
 					names.push_back(name);
 				settings.SetStringList(section, key, names);
 			};
-			edit(Patch::PATCH_ENABLE_CONFIG_KEY, enabled);
-			// A patch the database enables by default needs an entry of its own to stay off.
-			if (!cheats)
+			// Keep the original PNACH intact. Legacy codes that were active in the
+			// file need a per-game opt-out, just like default-on game patches.
+			const bool default_cheat = cheats && Patch::IsCheatEnabledByDefault(name);
+			edit(Patch::PATCH_ENABLE_CONFIG_KEY, enabled && !default_cheat);
+			if (!cheats || default_cheat)
 				edit(Patch::PATCH_DISABLE_CONFIG_KEY, !enabled);
 		};
 		if (CanSaveGameSettings())
@@ -856,11 +858,11 @@ namespace
 		auto patches = Patch::GetPatchInfo(VMManager::GetDiscSerial(), crc, cheats, all_revisions, &unnamed);
 		std::erase_if(patches, [](const Patch::PatchInfo& patch) { return Patch::IsGloballyToggleablePatch(patch); });
 		std::sort(patches.begin(), patches.end(), [](const auto& lhs, const auto& rhs) { return lhs.name < rhs.name; });
-		std::string detail;
+		std::string detail = fmt::format("Active CRC: {:08X}", crc);
 		if (all_revisions)
-			detail = "Codes for other revisions apply when the matching game is loaded.";
+			detail += "\nCRC-only filenames must match the active CRC.";
 		if (unnamed)
-			detail += (detail.empty() ? "" : "\n") + fmt::format("{} unnamed codes follow the core's automatic loading rules.", unnamed);
+			detail += fmt::format("\n{} unnamed codes follow the core's automatic loading rules.", unnamed);
 		PushPage(cheats ? "Cheat codes" : "Game patches", [cheats, patches = std::move(patches), all_revisions]() {
 			Rows rows;
 			if (!all_revisions)

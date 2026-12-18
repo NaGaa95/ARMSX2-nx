@@ -19,6 +19,9 @@
 #include "IopThread/IopBridge.h"
 #include "Memory.h"
 #include "Patch.h"
+#ifdef ARMSX2_NX
+#include "switch/cheats/LegacyPnach.h"
+#endif
 #ifdef ARMSX2_EMBEDDED_RESOURCES
 #include "EmbeddedResources.h"
 #endif
@@ -98,7 +101,8 @@ namespace Patch
 	static bool ContainsPatchName(const std::vector<PatchGroup>& patches, const std::string_view patchName);
 
 	template <typename F>
-	static void EnumeratePnachFiles(const std::string_view serial, u32 crc, bool cheats, bool for_ui, const F& f);
+	static void EnumeratePnachFiles(const std::string_view serial, u32 crc, bool cheats, bool for_ui, const F& f,
+		std::vector<std::string>* default_cheats = nullptr);
 
 	static bool PatchStringHasUnlabelledPatch(const std::string& pnach_data);
 	static void ExtractPatchInfo(std::vector<PatchInfo>* dst, const std::string& pnach_data, u32* num_unlabelled_patches);
@@ -143,6 +147,7 @@ namespace Patch
 	static std::vector<DynamicPatch> s_active_gamedb_dynamic_patches;
 	static std::vector<DynamicPatch> s_active_pnach_dynamic_patches;
 	static std::vector<std::string> s_enabled_cheats;
+	static std::vector<std::string> s_default_cheats;
 	static std::vector<std::string> s_enabled_patches;
 	static std::vector<std::string> s_just_enabled_cheats;
 	static std::vector<std::string> s_just_enabled_patches;
@@ -417,7 +422,8 @@ bool Patch::ContainsPatchName(const std::vector<PatchInfo>& patches, const std::
 }
 
 template <typename F>
-void Patch::EnumeratePnachFiles(const std::string_view serial, u32 crc, bool cheats, bool for_ui, const F& f)
+void Patch::EnumeratePnachFiles(const std::string_view serial, u32 crc, bool cheats, bool for_ui, const F& f,
+	[[maybe_unused]] std::vector<std::string>* default_cheats)
 {
 	// Prefer files on disk over the zip.
 	//
@@ -454,6 +460,11 @@ void Patch::EnumeratePnachFiles(const std::string_view serial, u32 crc, bool che
 			std::optional<std::string> contents = FileSystem::ReadFileToString(file.c_str());
 			if (contents.has_value())
 			{
+#ifdef ARMSX2_NX
+				// Only user cheats use legacy headings. A menu query must not change runtime defaults.
+				if (cheats)
+					LegacyPnach::Normalize(*contents, Path::GetFileName(file), default_cheats);
+#endif
 				// Catch if unlabeled patches are being loaded so we can disable ZIP patches to prevent conflicts.
 				if (PatchStringHasUnlabelledPatch(contents.value()))
 				{
@@ -682,7 +693,19 @@ void Patch::ReloadEnabledLists()
 {
 	const std::vector<std::string> prev_enabled_cheats = std::move(s_enabled_cheats);
 	if (EmuConfig.EnableCheats && !Achievements::IsHardcoreModeActive())
+	{
 		s_enabled_cheats = Host::GetStringListSetting(CHEATS_CONFIG_SECTION, PATCH_ENABLE_CONFIG_KEY);
+		if (!s_default_cheats.empty())
+		{
+			const auto disabled = Host::GetStringListSetting(CHEATS_CONFIG_SECTION, PATCH_DISABLE_CONFIG_KEY);
+			for (const auto& name : s_default_cheats)
+			{
+				if (std::find(disabled.begin(), disabled.end(), name) == disabled.end() &&
+					std::find(s_enabled_cheats.begin(), s_enabled_cheats.end(), name) == s_enabled_cheats.end())
+					s_enabled_cheats.push_back(name);
+			}
+		}
+	}
 	else
 		s_enabled_cheats = {};
 
@@ -943,12 +966,17 @@ void Patch::ReloadPatches(const std::string& serial, u32 crc, bool reload_files,
 			});
 
 		s_cheat_patches.clear();
+		// An ELF change can reload files without reloading settings. Recompute the
+		// effective selection when either revision has default-on legacy codes.
+		const bool had_defaults = !s_default_cheats.empty();
+		s_default_cheats.clear();
 		EnumeratePnachFiles(
 			serial, s_patches_crc, true, false, [](const std::string& filename, const std::string& pnach_data) {
 				const u32 patch_count = LoadPatchesFromString(&s_cheat_patches, pnach_data);
 				if (patch_count > 0)
 					Console.WriteLn(Color_Green, fmt::format("Found {} cheats in {}.", patch_count, filename));
-			});
+			}, &s_default_cheats);
+		reload_enabled_list |= had_defaults || !s_default_cheats.empty();
 	}
 
 	UpdateActivePatches(reload_enabled_list, verbose, verbose_if_changed, false);
@@ -1084,6 +1112,7 @@ void Patch::UnloadPatches()
 	s_active_gamedb_dynamic_patches = {};
 	s_enabled_patches = {};
 	s_enabled_cheats = {};
+	s_default_cheats.clear();
 	decltype(s_cheat_patches)().swap(s_cheat_patches);
 	decltype(s_game_patches)().swap(s_game_patches);
 	decltype(s_gamedb_patches)().swap(s_gamedb_patches);
@@ -1433,6 +1462,11 @@ bool Patch::IsNamedPatchEnabled(std::string_view name, bool cheats)
 {
 	const auto& enabled = cheats ? s_enabled_cheats : s_enabled_patches;
 	return std::find(enabled.begin(), enabled.end(), name) != enabled.end();
+}
+
+bool Patch::IsCheatEnabledByDefault(std::string_view name)
+{
+	return std::find(s_default_cheats.begin(), s_default_cheats.end(), name) != s_default_cheats.end();
 }
 #endif
 
