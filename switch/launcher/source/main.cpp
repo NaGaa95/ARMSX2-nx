@@ -13,11 +13,9 @@
 #include <cstdint>
 #include <cstdarg>
 #include <cmath>
-#include <map>
 #include <unordered_map>
 #include <iterator>
 #include <array>
-#include <climits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,7 +31,6 @@
 #include <utility>
 #include <deque>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <unistd.h>
 #include <dirent.h>
 
@@ -148,8 +145,7 @@ static std::vector<UsbDrive> usbDrives() {
 
 // The launcher's log. Every line is flushed: on the Switch 2 a crash leaves no report behind.
 static FILE *g_logFile = nullptr;
-static void launcherLog(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static void launcherLog(const char *format, ...) {
+[[gnu::format(printf,1,2)]] static void launcherLog(const char *format, ...) {
   if(!g_logFile) return;
   const unsigned long long ms=armTicksToNs(armGetSystemTick())/1000000ULL;
   fprintf(g_logFile,"[%6llu.%03llu] ",ms/1000,ms%1000);
@@ -855,8 +851,7 @@ static void commitAll() {
 static SDL_Window   *g_win = nullptr;
 static SDL_Renderer *g_ren = nullptr;
 static SDL_Texture  *g_logo = nullptr;
-// The UI is laid out in a fixed 1280x720 logical space; SDL scales it to the
-// real output size so docked mode is the same layout, just sharper.
+// The layout's size. SDL scales it to the output's.
 static int SW = 1280, SH = 720;
 static int g_outputW = 1280, g_outputH = 720;
 static float g_uiScale = 1.0f;    // output pixels per logical unit
@@ -892,9 +887,7 @@ static bool g_showCustomSettingsBadges = true;
 static int g_gridColumns = 6;
 static int g_gridRows = 2;
 static SDL_Texture *g_glowTexture = nullptr;
-// Footer hit boxes live here (not next to drawFooterHints) so clearUiBackground()
-// can drop them at the top of every frame: a screen that draws no footer of its
-// own must never inherit the previous screen's tap targets.
+// The footer hints of the current frame, as touch targets
 static std::vector<std::pair<SDL_FRect,int>> g_footHits;
 static Uint32 g_fxT = 0;
 
@@ -1004,8 +997,6 @@ static void drawGradient(const SDL_Rect &rect,SDL_Color first,SDL_Color last,boo
 }
 
 static void clearUiBackground() {
-  // Every frame starts with no live footer tap targets; only the screens that
-  // actually draw a footer this frame register any.
   g_footHits.clear();
   SDL_RenderSetClipRect(g_ren,nullptr);
   SDL_SetRenderDrawColor(g_ren,COL_BG.r,COL_BG.g,COL_BG.b,255);
@@ -1034,8 +1025,6 @@ static bool confirmBox(const char *title, const std::vector<std::string> &lines,
 static bool confirmBoxStatic(const char *title,std::initializer_list<const char*> lines,const char *danger=nullptr);
 static void runUpdateScreen();
 static std::string installedReleaseTag();
-static void pollUpdateNotification();
-static void drawUpdateNotification();
 
 // What popups are drawn over: the page that opened them, without its hints.
 static std::function<void()> g_page;
@@ -1071,10 +1060,6 @@ struct SettingsPage {
 static int dropdown(const SDL_FRect &row,const char *const *labels,int count,int current,
                     bool localizeChoices=false);
 static void beginScreenFx();
-static void drawFadeIn();
-static void waitForNextFrame(bool forceAnimation=false,int redrawAfter=0);
-static SDL_FRect pagePanel();
-static SDL_FRect drawPageFrame(const std::string &title,const std::string &detail={},const std::string &context={});
 static bool g_rescanAfterSettings = false;
 static SDL_Texture *g_flag[4] = { nullptr, nullptr, nullptr, nullptr };
 static void fillCircle(int cx,int cy,int r,SDL_Color c){
@@ -1156,8 +1141,7 @@ static void drawFooterHints(const std::vector<FootItem> &items){
   }
 }
 
-// Every footer hint doubles as a touch target: tapping one synthesises the
-// controller button it stands for, so no screen needs its own tap plumbing.
+// Tapping a footer hint presses its button.
 static bool pressFooterButton(int x,int y){
   for(const auto &[box,button]:g_footHits){
     if(!ui::Contains(box,(float)x,(float)y)) continue;
@@ -1260,7 +1244,6 @@ static Uint32 g_interactionAnimationUntil=0;
 static Uint32 g_nextFrameDeadline=0;
 static void pumpCoverDecodeResults();
 static void cancelQueuedCoverDecodes();
-static void stopCoverDecodeWorker();
 
 static void openController(int index) {
   if (!g_pad && index >= 0 && SDL_IsGameController(index))
@@ -1284,9 +1267,6 @@ static bool beginUiFrame() {
     return false;
   }
   if(g_pad&&!SDL_GameControllerGetAttached(g_pad)) closeController();
-  // Horizon does not always raise a window event when the console is docked or
-  // undocked, so the output size is re-checked here as well; it is a no-op when
-  // nothing changed.
   refreshLauncherDisplayScale();
   pumpCoverDecodeResults();
   ui::BeginFrame();
@@ -1364,7 +1344,7 @@ static bool frameNeedsAnimation()
 }
 
 // Until the next frame is due. When nothing moves: until something happens, or for redrawAfter ms if that isn't 0.
-static void waitForNextFrame(bool forceAnimation,int redrawAfter)
+static void waitForNextFrame(bool forceAnimation=false,int redrawAfter=0)
 {
   if(g_exitRequested){
     svcSleepThread(10'000'000);   // (what still runs only waits for its worker)
@@ -1550,8 +1530,6 @@ static int lastPlayedIndex()
   return best;
 }
 
-// Maps a stable game key back to its row in the current visible order, so a
-// streaming scan can publish new rows without dragging the cursor around.
 static int visibleIndexForKey(const std::string &key)
 {
   if(key.empty()) return 0;
@@ -1614,7 +1592,6 @@ static std::string toEmu(const std::string &path) {
   return path.rfind("sdmc:", 0) == 0 ? path.substr(5) : path;
 }
 static std::string join(const std::string &b, const std::string &n) { std::string r=b; if(!r.empty()&&r.back()=='/') r.pop_back(); return r+"/"+n; }
-static std::string foldedKey(std::string key);
 
 static std::string normalizeLocationPath(const std::string &input) {
   std::string path=trim(input);
@@ -1818,8 +1795,6 @@ static std::string foldedKey(std::string key) {
   return key;
 }
 
-static void stopGameScan();
-static void pumpGameScan();
 static bool pathAtOrBelow(const std::string &path,const std::string &root);
 
 // The shares that connect at startup (or the one a HOME Menu shortcut's game is on), one after another on a thread of
@@ -2469,9 +2444,9 @@ static bool promptTextMode(const char *header, const char *initial, char *out, s
   out[0] = 0;
   if (R_FAILED(swkbdCreate(&kbd, 0))) return false;
   if(password) swkbdConfigMakePresetPassword(&kbd); else swkbdConfigMakePresetDefault(&kbd);
-  if (header) swkbdConfigSetHeaderText(&kbd, header);
-  if (subText) swkbdConfigSetSubText(&kbd, subText);
-  if (guideText) swkbdConfigSetGuideText(&kbd, guideText);
+  if (header) swkbdConfigSetHeaderText(&kbd, tr(header));
+  if (subText) swkbdConfigSetSubText(&kbd, tr(subText));
+  if (guideText) swkbdConfigSetGuideText(&kbd, tr(guideText));
   if (initial && *initial) swkbdConfigSetInitialText(&kbd, initial);
   swkbdConfigSetStringLenMax(&kbd, (u32)(outSize - 1));
   // (a character takes up to three bytes, and swkbdShow ends the text behind a buffer it doesn't fit in)
@@ -2501,7 +2476,7 @@ static SDL_FRect pagePanel(){
   const float x=ui::Margin()+(g_rail?ui::RailWidth()+ui::RAIL_GAP:0);
   return {x,ui::TOP,SW-ui::Margin()-x,SH-ui::TOP-ui::FOOTER_HEIGHT-22};
 }
-static SDL_FRect drawPageFrame(const std::string &title,const std::string &detail,const std::string &context){
+static SDL_FRect drawPageFrame(const std::string &title,const std::string &detail={},const std::string &context={}){
   clearUiBackground();
   fillRect(0,0,SW,SH,{6,11,21,110});
   if(!g_rail) ui::PageHeader(title,detail,context);
@@ -2850,7 +2825,7 @@ static bool mountSmbInteractive(const SwitchStorage::SmbShare &share) {
   runBusyTask("Connecting SMB share",share.name.empty()?share.share:share.name,
               [&]{ mounted=SwitchStorage::MountSmb(share,&error,&cancel); },&cancel);
   if(!mounted&&!cancel.load(std::memory_order_acquire))
-    modalMessage(uiText("SMB connection failed").c_str(),{share.name,error});
+    modalMessage(uiText("SMB connection failed").c_str(),{share.name,uiText(error.c_str())});
   if(mounted) g_rescanAfterSettings=true;
   return mounted;
 }
@@ -3199,9 +3174,6 @@ static bool toggleFavorite(const std::string &path) {
   saveFavoriteFolders(favorites); toastStatic(pinned?"Folder pinned":"Folder unpinned"); return true;
 }
 
-// Mirrors the two early-outs in browserActions(): the synthetic rows (Paste,
-// Pin, parent, locations) have no menu, and outside Manage mode the menu only
-// exists for a folder that can be pinned.
 static bool browserHasActions(const BrowserItem &item,BrowserMode mode) {
   if(item.kind!=BrowserItemKind::Directory&&item.kind!=BrowserItemKind::File&&
      item.kind!=BrowserItemKind::Use) return false;
@@ -3321,8 +3293,6 @@ static std::string runFileBrowser(const std::string &start,BrowserMode mode,cons
       }
       if(rebuild) break;
       g_page();
-      // A both descends into folders and picks files, so it is "Select"; the
-      // rest of the row depends on what this row and the clipboard can do.
       const BrowserItem &item=items[sel];
       std::vector<FootItem> hints;
       if(mode!=BrowserMode::Manage||item.kind!=BrowserItemKind::File) hints.push_back({"A","Select"});
@@ -3471,12 +3441,10 @@ static void optAdjust(const Opt &o, int dir) {
   }
 }
 
-// The questions a footer asks about the currently selected row, so that a hint
-// appears only when its button really does something on this row.
 static bool canResetOption(const Opt &option) {
   return option.key && option.type!=OT_SUBMENU && option.type!=OT_STATUS && optEnabled(option);
 }
-// What A does on this row, or nullptr when it does nothing at all.
+// What A does on this row, or nullptr.
 static const char *confirmLabelForOption(const Opt &option) {
   if (option.type==OT_SUBMENU) return "Open";
   if (option.type==OT_STATUS || !optEnabled(option)) return nullptr;
@@ -4574,7 +4542,6 @@ static void runUpdateScreen() {
       ui::Line({bodyX,barY-36,bodyWidth,28},progress,18,ui::SOFT,0);
       drawFooterHints({{"B","Cancel"}});
     } else {
-      // A only means something in three of the states, and B nothing once the update is installed.
       const char *confirm=
         snapshot.state==LauncherUpdateState::UpdateAvailable?"Download":
         snapshot.state==LauncherUpdateState::Error||snapshot.state==LauncherUpdateState::Cancelled?"Retry":
@@ -4652,8 +4619,6 @@ static SDL_Texture *loadFittedTexture(const std::string &path,int width,int heig
   return takeTexture(scaled);
 }
 
-// One shared geometry for every per-game detail screen: a portrait cover on the
-// left, a content column beside it. PS2 box art is 2:3, matching the grid cells.
 // A picture beside a page's content.
 static SDL_FRect artworkPanel(){ return {ui::Margin(),ui::TOP,300,430}; }
 static SDL_FRect contentPanel(){
@@ -4751,7 +4716,6 @@ static void downloadCover(Game &g,const SDL_FRect &row) {
     runBusyTask("Searching SteamGridDB",query,[&]{ result=griddb_search_games(key,query,matches,&cancel); },&cancel);
     if(cancel.load(std::memory_order_acquire)) return;
     if(result==GRIDDB_NO_KEY){
-      // As in the other ports' launchers: ask for the key again, then search again.
       char buffer[128];
       if(!promptText("SteamGridDB API key rejected",key.c_str(),buffer,sizeof(buffer))||!*buffer) return;
       key=buffer; storeSet(g_global,"Wrapper/SteamGridDBKey",buffer); storeSave(g_global,LAUNCHER_INI);
@@ -5342,13 +5306,7 @@ static int perGameMenu(Game &g) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// First-launch setup progress
-// ---------------------------------------------------------------------------
-// The renderer's core is copied out of romfs on the first launch after an
-// update. The copy stays on the UI thread and repaints between chunks; nothing
-// is drawn until a byte is actually written, so an up-to-date install still
-// launches instantly.
+// The renderer's core is copied out of romfs at the first launch after an update.
 static long long   g_setupTotal=0,g_setupDone=0;
 static int         g_setupPct=-1;
 static bool        g_setupAborted=false;
@@ -5360,7 +5318,6 @@ static void drawSetupProgress(int pct,const char *msg,const char *detail) {
   presentUiNow();
 }
 
-// Repaints only when the whole-percent figure moves.
 static void setupTick(long long bytes) {
   g_setupDone+=bytes;
   if(g_setupTotal<=0||g_setupAborted) return;
@@ -5992,6 +5949,19 @@ static void renderShortcutBootWait() {
   presentUiNow();
 }
 
+// A shortcut's game where it was last: nothing has to be scanned for it.
+static bool findWhereItWas(const std::string &key,Game &game) {
+  for(const auto &record:g_libraryIdentities) if(record.id==key){
+    struct stat info{};
+    if(stat(record.canonicalPath.c_str(),&info)!=0||!S_ISREG(info.st_mode)||
+       (uint64_t)info.st_size!=record.fileSize||info.st_mtime!=record.modified) return false;
+    game.key=key;
+    game.path=record.canonicalPath;
+    return true;
+  }
+  return false;
+}
+
 // The folder the game was last in goes first: its shortcut does not wait for the others.
 static std::vector<std::string> shortcutScanOrder(std::vector<std::string> sources,const std::string &key) {
   for(const auto &record:g_libraryIdentities) if(record.id==key)
@@ -6085,8 +6055,6 @@ int main(int argc, char **argv){
   if(SDL_GetRendererOutputSize(g_ren,&g_outputW,&g_outputH)!=0)
     return startupFailure("Could not query the display size.");
   launcherLog("SDL renderer %s, output %dx%d",rendererInfo.name?rendererInfo.name:"?",g_outputW,g_outputH);
-  // Establishes the fixed 1280x720 logical space; must run before the fonts and
-  // the flag builder read g_uiScale.
   configureLauncherScale();
   ui::Init(g_ren);
 #ifndef __SWITCH2__
@@ -6120,7 +6088,7 @@ int main(int argc, char **argv){
   for(const char *directory:directories) if(!ensureDirectory(directory)) return startupFailure("Could not create the ARMSX2-nx data directories.");
   shareLsfgDll();
   if(!updateRecoveryOk)
-    modalMessage(uiText("Update recovery failed").c_str(),{updateRecoveryError,uiText("The installed launcher was left unchanged.")});
+    modalMessage(uiText("Update recovery failed").c_str(),{uiText(updateRecoveryError.c_str()),uiText("The installed launcher was left unchanged.")});
 
   struct stat configStat{};
   bool firstRun=stat(LAUNCHER_INI,&configStat)!=0;
@@ -6171,11 +6139,15 @@ int main(int argc, char **argv){
   startAutoMountShares();
   scanGames(gamePaths);
 #else
-  // (and the share a shortcut's game is on, even one that does not connect at startup)
-  std::string shortcutPath;
-  for(const auto &record:g_libraryIdentities) if(!shortcutKey.empty()&&record.id==shortcutKey) shortcutPath=record.canonicalPath;
-  startAutoMountShares(shortcutPath);
-  scanGames(shortcutScanOrder(gamePaths,shortcutKey));
+  Game shortcutGame;
+  const bool shortcutFound=!shortcutKey.empty()&&findWhereItWas(shortcutKey,shortcutGame);
+  if(!shortcutFound){
+    // (and the share a shortcut's game is on, even one that does not connect at startup)
+    std::string shortcutPath;
+    for(const auto &record:g_libraryIdentities) if(!shortcutKey.empty()&&record.id==shortcutKey) shortcutPath=record.canonicalPath;
+    startAutoMountShares(shortcutPath);
+    scanGames(shortcutScanOrder(gamePaths,shortcutKey));
+  }
 #endif
 
   if(!biosPresent()) modalMessage(uiText("No PS2 BIOS found").c_str(),{uiText("Copy a PS2 BIOS dump into:"),
@@ -6197,8 +6169,7 @@ int main(int argc, char **argv){
   }
 
   int sel=0,top=0,rows=1;
-  // Until the user picks something, an incoming scan batch is free to re-sort
-  // under the cursor; once they have, the selection follows its stable key.
+  // The user moved: the selection stays on its game while the scan goes on.
   bool keepLibrarySelection=false;
   bool running=true,launch=false,userExit=false;
   std::string launchKey,launchPath;
@@ -6213,8 +6184,12 @@ int main(int argc, char **argv){
   bool checkUpdates=g_griddbReady&&strcmp(storeGet(g_global,"Wrapper/CheckUpdatesAtBoot","true"),"false")!=0;
 #ifndef __SWITCH2__
   bool shortcutPending=!shortcutKey.empty();
+  if(shortcutFound){
+    shortcutPending=false;
+    selectGame(shortcutGame);
+  }
   const Uint32 shortcutDeadline=SDL_GetTicks()+15000;
-  if(shortcutPending) checkUpdates=false;
+  if(!shortcutKey.empty()) checkUpdates=false;
 #endif
   if(checkUpdates) LauncherUpdate_StartCheck(installedReleaseTag());
 #ifdef __SWITCH2__
@@ -6461,6 +6436,11 @@ libraryLoop:
     running=true;
 #ifdef __SWITCH2__
     g_gameShareRequested=false;
+#else
+    if(shortcutFound){
+      startAutoMountShares();
+      scanGames(gamePaths);
+    }
 #endif
     goto libraryLoop;
   }
