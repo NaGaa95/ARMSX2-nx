@@ -2463,8 +2463,15 @@ static bool promptTextMode(const char *header, const char *initial, char *out, s
   if (guideText) swkbdConfigSetGuideText(&kbd, guideText);
   if (initial && *initial) swkbdConfigSetInitialText(&kbd, initial);
   swkbdConfigSetStringLenMax(&kbd, (u32)(outSize - 1));
-  Result rc = swkbdShow(&kbd, out, outSize);
+  // (a character takes up to three bytes, and swkbdShow ends the text behind a buffer it doesn't fit in)
+  std::vector<char> text(outSize * 3);
+  Result rc = swkbdShow(&kbd, text.data(), text.size());
   swkbdClose(&kbd);
+  size_t length = R_SUCCEEDED(rc) ? strlen(text.data()) : 0;
+  if (length >= outSize)
+    for (length = outSize - 1; length && ((unsigned char)text[length] & 0xC0) == 0x80;) length--;
+  memcpy(out, text.data(), length);
+  out[length] = 0;
   return R_SUCCEEDED(rc) && (allowEmpty || out[0]);
 }
 static bool promptText(const char *header, const char *initial, char *out, size_t outSize) {
@@ -5872,12 +5879,24 @@ static void cleanupLauncher() {
 #endif
 }
 
+// (SDL has no message boxes on the Switch.)
 static int startupFailure(const char *message) {
   launcherLog("startup failed: %s",message);
-  if(g_sdlReady) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"ARMSX2-nx Launcher",message,g_win);
   cleanupLauncher();
+  consoleInit(nullptr);
+  printf("ARMSX2-nx could not start.\n\n%s\n\nPress A to exit.",message);
+  consoleUpdate(nullptr);
+  PadState pad;
+  padConfigureInput(1,HidNpadStyleSet_NpadStandard);
+  padInitializeDefault(&pad);
+  while(appletMainLoop()){
+    padUpdate(&pad);
+    if(padGetButtonsDown(&pad)&HidNpadButton_A) break;
+    svcSleepThread(16'000'000);
+  }
+  consoleExit(nullptr);
   closeLauncherLog();
-  return 1;
+  return 0;
 }
 
 // Exiting goes back to the HOME Menu when the Switch's forwarder started the launcher: its loader names itself in the
@@ -5978,7 +5997,21 @@ static bool usbSourceMissing(const std::vector<std::string> &sources) {
 }
 #endif
 
+// Closed from the HOME Menu, a program ends where it is, with settings that aren't saved yet. With the lock, appletMainLoop()
+// says so and the console waits for main() to return.
+struct ExitLock {
+  ExitLock(){ appletLockExit(); }
+  ~ExitLock(){
+#ifdef __SWITCH2__
+    nx2ExitReleaseLockLast();
+#else
+    appletUnlockExit();
+#endif
+  }
+};
+
 int main(int argc, char **argv){
+  const ExitLock exitLock;
 #ifdef __SWITCH2__
   // 1920x1080 at 120 Hz handheld, the TV's resolution docked (switch/nx2/nx2_platform.h).
   nx2DisplayInit();
@@ -5998,7 +6031,7 @@ int main(int argc, char **argv){
 #endif
   std::string updateRecoveryError;
   const bool updateRecoveryOk=LauncherUpdate_RecoverInstallation(g_launcherNroPath,updateRecoveryError);
-  if(R_FAILED(romfsInit())){ launcherLog("romfsInit failed"); closeLauncherLog(); return 1; }
+  if(R_FAILED(romfsInit())) return startupFailure("Its files could not be read.");
   g_romfsReady=true;
 #ifdef __SWITCH2__
   // The program before this one in the process (the Homebrew Menu, or a Drako3D core on the way back) used the GPU:
