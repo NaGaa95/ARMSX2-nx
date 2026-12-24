@@ -41,6 +41,7 @@
 #include "retroachievements.h"
 #include "launcher_update.h"
 #include "localization.h"
+#include "file_ops.h"
 #include "ui_image.h"
 #include "ui_kit.h"
 #include "ui_text.h"
@@ -237,6 +238,7 @@ static void storeLoad(Store &s, const char *path, bool sectionKeys = false) {
   if (!recoverAtomicFile(path)) return;
   FILE *f = fopen(path, "r");
   if (!f) return;
+  setvbuf(f, nullptr, _IOFBF, 64 * 1024);
   std::string section;
   char line[2048];
   while (fgets(line, sizeof(line), f)) {
@@ -1426,8 +1428,6 @@ struct Game {
   std::string file;
   std::string title;
   std::string key;
-  std::string legacyKey;
-  std::string pathKey;
   std::string fingerprint;
   SDL_Texture *cover = nullptr;
   Uint32 coverAt = 0;
@@ -1441,7 +1441,6 @@ struct Game {
   bool backgroundQueued = false;
   bool triedBackground = false;
   bool hasCfg = false;
-  bool legacyUnique = false;
   int region = 0;
   long long played = 0;
   uint64_t fileSize = 0;
@@ -1463,6 +1462,8 @@ struct LibraryIdentityRecord {
   int cachedRegion = 0;
   uint64_t fileSize = 0;
   long long modified = 0;
+  std::string pathKey;     // pathIdentity(canonicalPath)
+  bool claimed = false;    // by a game of this scan
 };
 
 struct LibraryScanState {
@@ -1474,7 +1475,6 @@ struct LibraryScanState {
 };
 
 static std::vector<LibraryIdentityRecord> g_libraryIdentities;
-static std::unordered_set<std::string> g_claimedLibraryIds;
 static bool g_libraryIdentitiesDirty=false;
 static std::shared_ptr<LibraryScanState> g_libraryScan;
 static std::thread g_libraryScanThread;
@@ -1573,17 +1573,17 @@ static void selectLibraryTab(int tab,int &selection){
 }
 
 static int detectRegion(const std::string &file) {
-  std::string tags; int depth = 0;
+  std::string tags="|"; int depth = 0;
   for (char c : file) {
     if (c=='('||c=='[') depth++;
     else if (c==')'||c==']') { if (depth) depth--; if (depth==0) tags += '|'; }
     else if (depth) tags += (char)tolower((unsigned char)c);
   }
   auto has = [&](const char *s){ return tags.find(s) != std::string::npos; };
-  if (has("japan")||has("ntsc-j")||has("jpn")||has("(j)")) return 3;
-  if (has("usa")||has("ntsc-u")||has("america")||has("(u)")) return 1;
-  if (has("europe")||has("pal")||has("australia")||has("(uk")||has("france")||
-      has("germany")||has("spain")||has("ital")||has("(e)")) return 2;
+  if (has("japan")||has("ntsc-j")||has("jpn")||has("|j|")) return 3;
+  if (has("usa")||has("ntsc-u")||has("america")||has("|u|")) return 1;
+  if (has("europe")||has("pal")||has("australia")||has("|uk")||has("france")||
+      has("germany")||has("spain")||has("ital")||has("|e|")) return 2;
   std::string l; for (char c : file) l += (char)tolower((unsigned char)c);
   if (l.find("ntsc-j")!=std::string::npos) return 3;
   if (l.find("ntsc-u")!=std::string::npos) return 1;
@@ -1597,12 +1597,9 @@ static void sortLibraryGames() {
   rebuildVisibleGames();
 }
 static void recordPlayed(const Game &game){
-  long long seq = atoll(storeGet(g_global,"Wrapper/PlaySeq","0")) + 1;
-  char b[24]; snprintf(b,sizeof(b),"%lld",seq);
-  storeSet(g_global,"Wrapper/PlaySeq",b);
-  storeSet(g_recent,game.key.c_str(),b);
-  if (game.legacyUnique && !game.legacyKey.empty())
-    storeRemove(g_recent, game.legacyKey.c_str());
+  const std::string sequence=std::to_string(atoll(storeGet(g_global,"Wrapper/PlaySeq","0"))+1);
+  storeSet(g_global,"Wrapper/PlaySeq",sequence.c_str());
+  storeSet(g_recent,game.key.c_str(),sequence.c_str());
 }
 
 static bool hasDiscExt(const char *n) {
@@ -1820,41 +1817,6 @@ static std::string foldedKey(std::string key) {
   return key;
 }
 
-static std::string makeLegacyPathKey(const std::string &file, const std::string &path) {
-  std::string base = sanitize(file);
-  if (base.empty()) base = "game";
-  if (base.size() > 80) base.resize(80);
-
-  uint64_t hash = 1469598103934665603ULL;
-  for (unsigned char c : pathIdentity(path)) {
-    hash ^= c;
-    hash *= 1099511628211ULL;
-  }
-  char suffix[24];
-  snprintf(suffix, sizeof(suffix), "-%016llx", (unsigned long long)hash);
-  return base + suffix;
-}
-
-static const char *gameStoreGet(Store &store, const Game &game, const char *def) {
-  const char *value = storeGet(store, game.key.c_str(), "");
-  if (*value) return value;
-  if(!game.pathKey.empty()){
-    value=storeGet(store,game.pathKey.c_str(),"");
-    if(*value) return value;
-  }
-  if (!game.legacyUnique || game.legacyKey.empty()) return def;
-  return storeGet(store, game.legacyKey.c_str(), def);
-}
-
-static bool gameFileExists(const char *dir, const Game &game, const char *extension) {
-  if (regularFileExists(std::string(dir) + "/" + game.key + extension))
-    return true;
-  if (!game.pathKey.empty() && regularFileExists(std::string(dir)+"/"+game.pathKey+extension))
-    return true;
-  return game.legacyUnique && !game.legacyKey.empty() &&
-         regularFileExists(std::string(dir) + "/" + game.legacyKey + extension);
-}
-
 static void stopGameScan();
 static void pumpGameScan();
 static bool pathAtOrBelow(const std::string &path,const std::string &root);
@@ -1965,6 +1927,7 @@ static void loadLibraryIdentities()
     record.id=storeGet(g_library,(prefix+"Id").c_str(),"");
     record.fingerprint=storeGet(g_library,(prefix+"Fingerprint").c_str(),"");
     record.canonicalPath=normalizeLocationPath(storeGet(g_library,(prefix+"Path").c_str(),""));
+    record.pathKey=pathIdentity(record.canonicalPath);
     record.storageId=storeGet(g_library,(prefix+"Storage").c_str(),"");
     record.cachedTitle=storeGet(g_library,(prefix+"Title").c_str(),"");
     record.cachedRegion=atoi(storeGet(g_library,(prefix+"Region").c_str(),"0"));
@@ -2000,23 +1963,19 @@ static LibraryIdentityRecord &assignStableIdentity(Game &game)
   const std::string normalized=pathIdentity(game.path);
   LibraryIdentityRecord *matched=nullptr;
   for(auto &record:g_libraryIdentities){
-    if(g_claimedLibraryIds.count(record.id)) continue;
-    if(pathIdentity(record.canonicalPath)!=normalized)continue;
+    if(record.claimed||record.pathKey!=normalized) continue;
     if(record.fingerprint==game.fingerprint){matched=&record;break;}
-    // A different disc replaced the file at this exact path. Retire the path
-    // association so the old game's settings/covers cannot silently migrate.
-    record.canonicalPath.clear();
+    // Another disc has this path now. The settings and cover of the old one are not for it.
+    record.canonicalPath.clear();record.pathKey.clear();
     g_libraryIdentitiesDirty=true;
   }
   if(!matched){
     for(auto &record:g_libraryIdentities){
-      if(g_claimedLibraryIds.count(record.id)||record.fingerprint!=game.fingerprint)continue;
+      if(record.claimed||record.fingerprint!=game.fingerprint)continue;
       const bool sameStorage=!record.storageId.empty()?record.storageId==game.storageId:
         pathAtOrBelow(record.canonicalPath,game.sourceRoot);
       if(!sameStorage)continue;
-      // Reserve identities whose original file still exists. This makes the
-      // path phase deterministic when byte-identical duplicates are scanned in
-      // a different directory order; fingerprint fallback is only for moves.
+      // Only a file that moved: a copy of one that is still there is another game.
       struct stat existing{};
       if(!record.canonicalPath.empty()&&stat(record.canonicalPath.c_str(),&existing)==0&&
          S_ISREG(existing.st_mode))continue;
@@ -2034,8 +1993,7 @@ static LibraryIdentityRecord &assignStableIdentity(Game &game)
   }
   const std::string canonicalPath=normalizeLocationPath(game.path);
   const bool metadataChanged=matched->fileSize!=game.fileSize||matched->modified!=game.modified;
-  const bool identityChanged=matched->fingerprint!=game.fingerprint||
-      pathIdentity(matched->canonicalPath)!=pathIdentity(canonicalPath);
+  const bool identityChanged=matched->fingerprint!=game.fingerprint||matched->pathKey!=normalized;
   game.key=matched->id;
   game.title=(!metadataChanged&&!matched->cachedTitle.empty())?matched->cachedTitle:cleanTitle(game.file);
   game.region=metadataChanged?detectRegion(game.file):matched->cachedRegion;
@@ -2043,12 +2001,13 @@ static LibraryIdentityRecord &assignStableIdentity(Game &game)
       matched->cachedTitle!=game.title||matched->cachedRegion!=game.region;
   matched->fingerprint=game.fingerprint;
   matched->canonicalPath=canonicalPath;
+  matched->pathKey=normalized;
   matched->storageId=game.storageId;
   matched->cachedTitle=game.title;
   matched->cachedRegion=game.region;
   matched->fileSize=game.fileSize;
   matched->modified=game.modified;
-  g_claimedLibraryIds.insert(game.key);
+  matched->claimed=true;
   if(cacheChanged) g_libraryIdentitiesDirty=true;
   return *matched;
 }
@@ -2067,23 +2026,29 @@ static std::string storageIdForSource(const std::string &source)
   return pathIdentity(source).rfind("sdmc:",0)==0?"sdmc":"path:"+pathIdentity(source);
 }
 
+// The files in GAMECFG_DIR, in lower case.
+static std::unordered_set<std::string> g_gameProfiles;
+
 static void scanGames(const std::vector<std::string> &sourcePaths)
 {
   stopGameScan();
   cancelQueuedCoverDecodes();
   for(auto &game:g_games) releaseGameArtwork(game);
-  g_games.clear(); g_visibleGames.clear(); g_coverUseSerial=0; g_claimedLibraryIds.clear();
+  g_games.clear(); g_visibleGames.clear(); g_coverUseSerial=0;
+  for(auto &record:g_libraryIdentities) record.claimed=false;
+  std::vector<FolderEntry> profiles;
+  ListFolder(GAMECFG_DIR,profiles);
+  g_gameProfiles.clear();
+  for(const FolderEntry &profile:profiles) g_gameProfiles.insert(foldedKey(profile.name));
   std::vector<std::pair<std::string,std::string>> sources;
   sources.reserve(sourcePaths.size());
   for(const auto &path:sourcePaths) sources.emplace_back(path,storageIdForSource(path));
-  // Unchanged files retain their sampled content fingerprint. This avoids reading
-  // up to 192 KiB from every disc image on each launcher start. A changed size or
-  // mtime falls through to fingerprintGameFile(), refreshing identity and metadata.
+  // A file with the same size and time keeps its fingerprint: 192 KiB less to read from each at every start.
   std::unordered_map<std::string,LibraryIdentityRecord> identityCache;
   identityCache.reserve(g_libraryIdentities.size());
   for(const auto &record:g_libraryIdentities){
     if(!record.canonicalPath.empty()&&!record.fingerprint.empty())
-      identityCache[pathIdentity(record.canonicalPath)]=record;
+      identityCache[record.pathKey]=record;
   }
   auto state=std::make_shared<LibraryScanState>();
   g_libraryScan=state;
@@ -2118,24 +2083,21 @@ static void scanGames(const std::vector<std::string> &sourcePaths)
         }
       }
 #endif
-      DIR *directory=opendir(source.c_str());
-      if(!directory) continue;
-      while(!state->cancel.load(std::memory_order_acquire)){
-        dirent *entry=readdir(directory);
-        if(!entry) break;
-        if(entry->d_name[0]=='.'||!hasDiscExt(entry->d_name)) continue;
-        std::string full=join(source,entry->d_name);
-        if(!seenPaths.insert(pathIdentity(full)).second) continue;
-        struct stat info{};
-        if(stat(full.c_str(),&info)!=0||!S_ISREG(info.st_mode)) continue;
+      std::vector<FolderEntry> entries;
+      ListFolder(source,entries,&state->cancel);
+      for(const FolderEntry &entry:entries){
+        if(state->cancel.load(std::memory_order_acquire)) break;
+        if(!entry.file||entry.name[0]=='.'||!hasDiscExt(entry.name.c_str())) continue;
+        std::string full=join(source,entry.name);
+        const std::string identity=pathIdentity(full);
+        if(!seenPaths.insert(identity).second) continue;
         Game game;
-        game.file=entry->d_name; game.path=std::move(full);
+        game.file=entry.name; game.path=std::move(full);
         game.sourceRoot=source; game.storageId=storageId;
-        game.legacyKey=sanitize(game.file);
-        game.pathKey=makeLegacyPathKey(game.file,game.path);
-        game.fileSize=static_cast<uint64_t>(info.st_size);
-        game.modified=static_cast<long long>(info.st_mtime);
-        const auto cached=identityCache.find(pathIdentity(game.path));
+        game.fileSize=entry.size;
+        game.modified=entry.modified;
+        if(struct stat info{};!game.modified&&stat(game.path.c_str(),&info)==0) game.modified=info.st_mtime;
+        const auto cached=identityCache.find(identity);
         if(cached!=identityCache.end()&&cached->second.fileSize==game.fileSize&&
            cached->second.modified==game.modified)
           game.fingerprint=cached->second.fingerprint;
@@ -2149,7 +2111,6 @@ static void scanGames(const std::vector<std::string> &sourcePaths)
         }
         if(queued==(size_t)firstPage||queued%8==0) wakeUi();
       }
-      closedir(directory);
     }
     state->complete.store(true,std::memory_order_release);
     wakeUi();
@@ -2160,50 +2121,38 @@ static void pumpGameScan()
 {
   auto state=g_libraryScan;
   if(!state) return;
-  // Identity migration and per-game file checks stay on the SDL thread: publish for at most 4 ms per frame, so input
-  // and rendering stay smooth. (A scan starts from an empty list, and the scan thread skips repeated paths.)
+  const bool complete=state->complete.load(std::memory_order_acquire);   // (before the queue is looked at)
+  // At most 4 ms per frame, so that input and drawing stay smooth.
   const Uint32 start=SDL_GetTicks();
   size_t published=0;
-  for(;;){
+  bool drained=false;
+  while(SDL_GetTicks()-start<4){
     Game game;
     {
       std::lock_guard<std::mutex> lock(state->mutex);
-      if(state->ready.empty()) break;
+      drained=state->ready.empty();
+      if(drained) break;
       game=std::move(state->ready.front());
       state->ready.pop_front();
     }
     assignStableIdentity(game);
-    const char *customTitle=gameStoreGet(g_titles,game,"");
+    const char *customTitle=storeGet(g_titles,game.key.c_str(),"");
     if(*customTitle) game.title=customTitle;
-    game.played=atoll(gameStoreGet(g_recent,game,"0"));
-    game.hasCfg=gameFileExists(GAMECFG_DIR,game,".ini");
+    game.played=atoll(storeGet(g_recent,game.key.c_str(),"0"));
+    game.hasCfg=g_gameProfiles.count(foldedKey(game.key)+".ini")!=0;
     g_games.push_back(std::move(game));
     published++;
-    if(SDL_GetTicks()-start>=4) break;
   }
-  if(published){
-    state->unsortedPublished+=published;
-    if(g_games.size()<=24||state->unsortedPublished>=16){
-      std::map<std::string,size_t> counts;
-      for(const auto &game:g_games)counts[foldedKey(game.legacyKey)]++;
-      for(auto &game:g_games)game.legacyUnique=counts[foldedKey(game.legacyKey)]==1;
-      sortLibraryGames();state->unsortedPublished=0;
-    }else rebuildVisibleGames();
-  }
-  bool drained=false;
-  {
-    std::lock_guard<std::mutex> lock(state->mutex);
-    drained=state->ready.empty();
-  }
-  if(state->complete.load(std::memory_order_acquire)&&drained){
+  state->unsortedPublished+=published;
+  if(complete&&drained){
     if(g_libraryScanThread.joinable()) g_libraryScanThread.join();
-    std::map<std::string,size_t> counts;
-    for(const auto &game:g_games)counts[foldedKey(game.legacyKey)]++;
-    for(auto &game:g_games)game.legacyUnique=counts[foldedKey(game.legacyKey)]==1;
     sortLibraryGames();
     g_libraryScan.reset();
     saveLibraryIdentities();
-  }
+  } else if(published&&(g_games.size()<=24||state->unsortedPublished>=16)){
+    sortLibraryGames();
+    state->unsortedPublished=0;
+  } else if(published) rebuildVisibleGames();
 }
 static std::string coverPath(const Game &g) {
   return std::string(COVERS_DIR) + "/" + g.key + ".png";
@@ -2216,17 +2165,9 @@ static std::string artworkKey(const Game &game,const char *field){
   return "Artwork/"+game.key+"/"+field;
 }
 
+// A cover can also have the name of the game's file.
 static std::vector<std::string> coverCandidatePaths(const Game &g) {
-  std::vector<std::string> paths{coverPath(g)};
-  if(!g.pathKey.empty()){
-    const std::string legacy=std::string(COVERS_DIR)+"/"+g.pathKey+".png";
-    if(std::find(paths.begin(),paths.end(),legacy)==paths.end())paths.emplace_back(legacy);
-  }
-  if(g.legacyUnique&&!g.legacyKey.empty()){
-    const std::string legacy=std::string(COVERS_DIR)+"/"+g.legacyKey+".png";
-    if(std::find(paths.begin(),paths.end(),legacy)==paths.end())paths.emplace_back(legacy);
-  }
-  return paths;
+  return {coverPath(g),std::string(COVERS_DIR)+"/"+sanitize(g.file)+".png"};
 }
 static std::string existingCoverPath(const Game &g) {
   const std::vector<std::string> paths=coverCandidatePaths(g);
@@ -2235,17 +2176,8 @@ static std::string existingCoverPath(const Game &g) {
 }
 
 static Game *findGameByKey(const std::string &key) {
-  if(key.empty()) return nullptr;
-  for (auto &game : g_games)
-    if (game.key == key) return &game;
-  for(auto &game:g_games) if(game.pathKey==key) return &game;
-  Game *match = nullptr;
-  for (auto &game : g_games) {
-    if (!game.legacyUnique || game.legacyKey != key) continue;
-    if (match) return nullptr;
-    match = &game;
-  }
-  return match;
+  for(Game &game:g_games) if(game.key==key) return &game;
+  return nullptr;
 }
 
 static constexpr int COVER_REQUEST_BUDGET = 48;
@@ -2756,42 +2688,6 @@ static bool validEntryName(const std::string &name) {
   return true;
 }
 
-static bool removeTreeInternal(const std::string &path) {
-  if(filesystemRoot(path)) return false;
-  struct stat st{};
-  if(lstat(path.c_str(),&st)!=0) return errno==ENOENT;
-  if(S_ISREG(st.st_mode)||S_ISLNK(st.st_mode)) return remove(path.c_str())==0;
-  if(!S_ISDIR(st.st_mode)) return false;
-  DIR *dir=opendir(path.c_str()); if(!dir) return false;
-  bool ok=true; struct dirent *entry;
-  while(ok&&(entry=readdir(dir))){
-    if(!strcmp(entry->d_name,".")||!strcmp(entry->d_name,"..")) continue;
-    ok=removeTreeInternal(join(path,entry->d_name));
-  }
-  if(closedir(dir)!=0) ok=false;
-  return ok&&rmdir(path.c_str())==0;
-}
-
-struct TransferState {
-  std::atomic<uint64_t> total{0};
-  std::atomic<uint64_t> done{0};
-  std::string current,error;
-  std::vector<unsigned char> buffer=std::vector<unsigned char>(1<<18);
-  std::mutex detailMutex;
-  std::atomic<bool> cancelled{false};
-};
-
-static void setTransferDetail(TransferState &state,const std::string &current,const std::string &error={}) {
-  std::lock_guard<std::mutex> lock(state.detailMutex);
-  if(!current.empty()) state.current=current;
-  if(!error.empty()) state.error=error;
-}
-
-static std::string transferError(TransferState &state) {
-  std::lock_guard<std::mutex> lock(state.detailMutex);
-  return state.error;
-}
-
 // What is being done, on an otherwise empty screen.
 static void drawStatus(const std::string &title,const std::string &detail,double progress=-1,const std::string &extra={}){
   clearUiBackground();
@@ -2811,175 +2707,90 @@ static void drawStatus(const std::string &title,const std::string &detail,double
   ui::Line({x+inset,bottom-4,width-inset*2,28},extra,18,ui::SOFT,0);
 }
 
-static bool transferFrame(TransferState &state) {
-  if(!beginUiFrame()){ state.cancelled.store(true); return false; }
+static void transferFrame(FileCopy &copy) {
+  if(!beginUiFrame()){ copy.cancelled=true; return; }
   SDL_Event event;
   while(pollUiEvent(event)){
     pumpStick(event);
     int tx=0,ty=0;
     touchFeed(event,&tx,&ty);
-    if(event.type==SDL_CONTROLLERBUTTONDOWN&&event.cbutton.button==BTN_CANCEL) state.cancelled.store(true);
+    if(event.type==SDL_CONTROLLERBUTTONDOWN&&event.cbutton.button==BTN_CANCEL) copy.cancelled=true;
   }
-  std::string current;
-  { std::lock_guard<std::mutex> lock(state.detailMutex); current=state.current; }
-  const uint64_t done=state.done.load(std::memory_order_relaxed);
-  const uint64_t total=state.total.load(std::memory_order_relaxed);
-  const uint64_t progress=total?std::min(done,total):0;
+  const uint64_t total=copy.total,done=std::min<uint64_t>(copy.done,total);
   char text[96];
-  snprintf(text,sizeof(text),"%d%%  -  %.1f / %.1f MiB",total?(int)(progress*100/total):0,done/1048576.0,total/1048576.0);
-  const bool cancelled=state.cancelled.load();
-  drawStatus(uiText("File transfer"),cancelled?uiText("Cancelling..."):current,total?(double)progress/total:0.0,text);
-  if(!cancelled) drawFooterHints({{"B","Cancel"}});
+  snprintf(text,sizeof(text),"%d%%  -  %.1f / %.1f MiB",total?(int)(done*100/total):0,done/1048576.0,total/1048576.0);
+  const std::string item=copy.Item();
+  drawStatus(uiText("File transfer"),copy.cancelled?uiText("Cancelling..."):item.empty()?uiText("Preparing transfer..."):item,
+             total?(double)done/total:0.0,text);
+  if(!copy.cancelled) drawFooterHints({{"B","Cancel"}});
   presentUiNow();
-  return !cancelled;
 }
 
-static bool measureTree(const std::string &path,TransferState &state) {
-  if(state.cancelled.load(std::memory_order_relaxed)) return false;
-  struct stat st{};
-  if(lstat(path.c_str(),&st)!=0){ setTransferDetail(state,{},"Source is no longer available"); return false; }
-  if(S_ISREG(st.st_mode)){ state.total.fetch_add((uint64_t)st.st_size,std::memory_order_relaxed); return true; }
-  if(!S_ISDIR(st.st_mode)){ setTransferDetail(state,{},"Unsupported file type"); return false; }
-  DIR *dir=opendir(path.c_str()); if(!dir){ setTransferDetail(state,{},"Could not open a source folder"); return false; }
-  bool ok=true; struct dirent *entry;
-  while(ok&&!state.cancelled.load(std::memory_order_relaxed)&&(entry=readdir(dir))){
-    if(!strcmp(entry->d_name,".")||!strcmp(entry->d_name,"..")) continue;
-    ok=measureTree(join(path,entry->d_name),state);
+static void executePaste(const std::string &folder) {
+  const std::string source=g_fileClipboard.path;
+  const bool move=g_fileClipboard.move;
+  struct stat sourceInfo{},destinationInfo{};
+  if(lstat(source.c_str(),&sourceInfo)!=0){
+    modalMessageStatic("Paste failed",{"The copied item is no longer available."});
+    g_fileClipboard={};
+    return;
   }
-  if(closedir(dir)!=0) ok=false;
-  return ok;
-}
-
-static bool copyFileAtomic(const std::string &source,const std::string &destination,TransferState &state) {
-  setTransferDetail(state,fileNameOf(source));
-  const std::string partial=destination+".nx-part", backup=destination+".nx-old";
-  remove(partial.c_str());
-  FILE *input=fopen(source.c_str(),"rb");
-  if(!input){ setTransferDetail(state,{},"Could not open the source file"); return false; }
-  FILE *output=fopen(partial.c_str(),"wb");
-  if(!output){ fclose(input); setTransferDetail(state,{},"Could not create the destination file"); return false; }
-  bool ok=true;
-  while(ok&&!state.cancelled.load(std::memory_order_relaxed)){
-    size_t count=fread(state.buffer.data(),1,state.buffer.size(),input);
-    if(count){
-      if(fwrite(state.buffer.data(),1,count,output)!=count){ setTransferDetail(state,{},"Write failed; check free space and permissions"); ok=false; break; }
-      state.done.fetch_add(count,std::memory_order_relaxed);
+  const std::string destination=join(folder,fileNameOf(source));
+  if(pathIdentity(destination)==pathIdentity(source)||(S_ISDIR(sourceInfo.st_mode)&&pathAtOrBelow(destination,source))){
+    modalMessageStatic("Paste failed",{"The destination cannot be inside the source."});
+    return;
+  }
+  if(lstat(destination.c_str(),&destinationInfo)==0){
+    if(S_ISDIR(sourceInfo.st_mode)){
+      modalMessage(uiText("Folder already exists").c_str(),
+                   {uiText("Choose another destination or rename the folder first."),destination});
+      return;
     }
-    if(count<state.buffer.size()){
-      if(ferror(input)){ setTransferDetail(state,{},"Read failed"); ok=false; }
-      break;
+    if(!S_ISREG(destinationInfo.st_mode)){
+      modalMessageStatic("Paste failed",{"The destination is not a regular file."});
+      return;
     }
+    if(!confirmBox(uiText("Replace existing file?").c_str(),
+                   {fileNameOf(destination),"",uiText("The existing file will be replaced.")})) return;
   }
-  if(state.cancelled.load()) ok=false;
-  if(ok&&fflush(output)!=0){ setTransferDetail(state,{},"Could not flush the destination file"); ok=false; }
-  if(ok&&fsync(fileno(output))!=0){ setTransferDetail(state,{},"Could not commit the destination file"); ok=false; }
-  if(fclose(input)!=0&&ok){ setTransferDetail(state,{},"Could not close the source file"); ok=false; }
-  if(fclose(output)!=0&&ok){ setTransferDetail(state,{},"Could not close the destination file"); ok=false; }
-  if(!ok||state.cancelled.load()){ remove(partial.c_str()); return false; }
-  struct stat destinationStat{}; bool existed=stat(destination.c_str(),&destinationStat)==0;
-  if(existed){
-    struct stat backupStat{};
-    if(lstat(backup.c_str(),&backupStat)==0){ setTransferDetail(state,{},"A previous backup file blocks this operation"); remove(partial.c_str()); return false; }
-    if(rename(destination.c_str(),backup.c_str())!=0){ setTransferDetail(state,{},"Could not preserve the existing destination"); remove(partial.c_str()); return false; }
-  }
-  if(rename(partial.c_str(),destination.c_str())!=0){
-    if(existed) rename(backup.c_str(),destination.c_str());
-    setTransferDetail(state,{},"Could not finalize the copied file"); remove(partial.c_str()); return false;
-  }
-  if(existed) remove(backup.c_str());
-  return true;
-}
-
-static bool copyTree(const std::string &source,const std::string &destination,TransferState &state) {
-  struct stat st{};
-  if(lstat(source.c_str(),&st)!=0){ setTransferDetail(state,{},"Source is no longer available"); return false; }
-  if(S_ISREG(st.st_mode)) return copyFileAtomic(source,destination,state);
-  if(!S_ISDIR(st.st_mode)){ setTransferDetail(state,{},"Unsupported file type"); return false; }
-  if(mkdir(destination.c_str(),0777)!=0){ setTransferDetail(state,{},"Could not create a destination folder"); return false; }
-  DIR *dir=opendir(source.c_str());
-  if(!dir){ setTransferDetail(state,{},"Could not open a source folder"); return false; }
-  bool ok=true; struct dirent *entry;
-  while(ok&&!state.cancelled.load()&&(entry=readdir(dir))){
-    if(!strcmp(entry->d_name,".")||!strcmp(entry->d_name,"..")) continue;
-    ok=copyTree(join(source,entry->d_name),join(destination,entry->d_name),state);
-  }
-  if(closedir(dir)!=0&&ok){ setTransferDetail(state,{},"Could not close a source folder"); ok=false; }
-  return ok&&!state.cancelled.load();
-}
-
-static bool enoughFreeSpace(const std::string &folder,uint64_t bytes) {
-  struct statvfs info{};
-  if(statvfs(folder.c_str(),&info)!=0||!info.f_frsize) return true;
-  return bytes<=static_cast<uint64_t>(info.f_bavail)*info.f_frsize;
-}
-
-static bool executePaste(const std::string &folder) {
-  if(g_fileClipboard.path.empty()) return false;
-  struct stat sourceStat{};
-  if(lstat(g_fileClipboard.path.c_str(),&sourceStat)!=0){ modalMessageStatic("Paste failed",{"The copied item is no longer available."}); g_fileClipboard={}; return false; }
-  const std::string destination=join(folder,fileNameOf(g_fileClipboard.path));
-  if(pathIdentity(destination)==pathIdentity(g_fileClipboard.path) ||
-     (S_ISDIR(sourceStat.st_mode)&&pathAtOrBelow(destination,g_fileClipboard.path))){
-    modalMessageStatic("Paste failed",{"The destination cannot be inside the source."}); return false;
-  }
-  struct stat destinationStat{}; bool destinationExists=lstat(destination.c_str(),&destinationStat)==0;
-  if(destinationExists&&S_ISDIR(sourceStat.st_mode)){
-    modalMessage(uiText("Folder already exists").c_str(),{uiText("Choose another destination or rename the folder first."),destination}); return false;
-  }
-  if(destinationExists&&!S_ISREG(destinationStat.st_mode)){
-    modalMessageStatic("Paste failed",{"The destination is not a regular file."}); return false;
-  }
-  if(destinationExists&&!confirmBox(uiText("Replace existing file?").c_str(),{fileNameOf(destination),"",uiText("The existing file will be replaced.")})) return false;
-
-  bool sameDevice=deviceOf(g_fileClipboard.path)==deviceOf(destination);
-  if(g_fileClipboard.move&&sameDevice){
-    const std::string backup=destination+".nx-old";
-    bool preserved=false;
-    if(destinationExists){
-      struct stat backupStat{};
-      if(lstat(backup.c_str(),&backupStat)==0||rename(destination.c_str(),backup.c_str())!=0){ modalMessageStatic("Move failed",{"Could not preserve the existing destination."}); return false; }
-      preserved=true;
-    }
-    if(rename(g_fileClipboard.path.c_str(),destination.c_str())==0){
-      if(preserved) remove(backup.c_str());
-      replaceSavedPathPrefix(g_fileClipboard.path,destination);
-      g_fileClipboard={}; toastStatic("Move complete"); return true;
-    }
-    if(preserved) rename(backup.c_str(),destination.c_str());
+  if(move&&deviceOf(source)==deviceOf(destination)&&RenameOver(source,destination)){
+    replaceSavedPathPrefix(source,destination);
+    g_fileClipboard={};
+    toastStatic("Move complete");
+    return;
   }
 
-  TransferState state;
-  setTransferDetail(state,"Preparing transfer...");
-  bool ok=false;
-  std::atomic<bool> complete{false};
-  setLauncherCpuBoost(true);
-  std::thread worker([&](){
-    ok=measureTree(g_fileClipboard.path,state);
-    if(ok&&!state.cancelled.load()&&!enoughFreeSpace(folder,state.total.load(std::memory_order_relaxed))){
-      setTransferDetail(state,{},"The destination does not have enough available space");
-      ok=false;
+  FileCopy copy;
+  std::atomic_bool complete{false};
+  bool copied=false,moved=false;
+  {
+    const StayAwake awake;
+    setLauncherCpuBoost(true);
+    std::thread worker([&]{
+      copied=copy.Run(source,destination);
+      moved=copied&&move&&RemoveTree(source);
+      complete=true;
+      wakeUi();
+    });
+    while(!complete){
+      transferFrame(copy);
+      waitForNextFrame(false,100);
     }
-    if(ok&&!state.cancelled.load()){
-      setTransferDetail(state,fileNameOf(g_fileClipboard.path));
-      ok=copyTree(g_fileClipboard.path,destination,state);
-    }
-    complete.store(true,std::memory_order_release);
-  });
-  while(!complete.load(std::memory_order_acquire)){
-    transferFrame(state);
-    waitForNextFrame();
+    worker.join();
+    setLauncherCpuBoost(false);
   }
-  worker.join();
-  setLauncherCpuBoost(false);
-  if(!ok&&S_ISDIR(sourceStat.st_mode)) removeTreeInternal(destination);
-  if(ok&&g_fileClipboard.move){
-    if(removeTreeInternal(g_fileClipboard.path)) replaceSavedPathPrefix(g_fileClipboard.path,destination);
-    else { modalMessageStatic("Move incomplete",{"The copy completed, but the original could not be removed completely.","Review both locations before trying again."}); ok=false; }
+  if(!copied){
+    const std::string error=copy.Error();
+    if(error.empty()) toastStatic("Transfer cancelled");
+    else modalMessage(uiText("Transfer failed").c_str(),{uiText(error.c_str())});
+    return;
   }
-  if(ok){ g_rescanAfterSettings=true; if(g_fileClipboard.move) g_fileClipboard={}; toastStatic("Transfer complete"); }
-  else if(state.cancelled.load()){ toastStatic("Transfer cancelled"); }
-  else { std::string error=transferError(state); modalMessage(uiText("Transfer failed").c_str(),{error.empty()?uiText("The file transfer could not be completed."):error}); }
-  return ok;
+  g_rescanAfterSettings=true;
+  if(moved) replaceSavedPathPrefix(source,destination);
+  if(move) g_fileClipboard={};
+  if(move&&!moved) modalMessageStatic("Move incomplete",{"The copy completed, but the original could not be removed completely.",
+                                                        "Review both locations before trying again."});
+  else toastStatic("Transfer complete");
 }
 
 static void drawBusyTaskFrame(const std::string &title,const std::string &detail,bool cancellable,bool cancelled){
@@ -2989,22 +2800,25 @@ static void drawBusyTaskFrame(const std::string &title,const std::string &detail
   if(cancellable&&!cancelled) drawFooterHints({{"B","Cancel"}});
 }
 
-static void runBusyTask(const std::string &title,const std::string &detail,
-                        const std::function<void()> &task,std::atomic_bool *cancel=nullptr) {
+// Runs a task on a worker thread behind a screen that shows progress(), if there is one, and else the detail.
+static void runBusyTask(const std::string &title,const std::string &detail,const std::function<void()> &task,
+                        std::atomic_bool *cancel=nullptr,const std::function<std::string()> &progress={}) {
+  const StayAwake awake;
   std::atomic_bool complete{false};
   setLauncherCpuBoost(true);
-  std::thread worker([&]{ task(); complete.store(true,std::memory_order_release); wakeUi(); });
-  while(!complete.load(std::memory_order_acquire)){
-    if(!beginUiFrame()){ if(cancel) cancel->store(true,std::memory_order_release); waitForNextFrame(); continue; }
+  std::thread worker([&]{ task(); complete=true; wakeUi(); });
+  while(!complete){
+    if(!beginUiFrame()){ if(cancel) *cancel=true; waitForNextFrame(); continue; }
     SDL_Event event;
     while(pollUiEvent(event)){
       pumpStick(event);
-      if(cancel&&event.type==SDL_CONTROLLERBUTTONDOWN&&event.cbutton.button==BTN_CANCEL)
-        cancel->store(true,std::memory_order_release);
+      int tx=0,ty=0;
+      touchFeed(event,&tx,&ty);
+      if(cancel&&event.type==SDL_CONTROLLERBUTTONDOWN&&event.cbutton.button==BTN_CANCEL) *cancel=true;
     }
-    drawBusyTaskFrame(title,detail,cancel!=nullptr,cancel&&cancel->load(std::memory_order_acquire));
+    drawBusyTaskFrame(title,progress?progress():detail,cancel!=nullptr,cancel&&*cancel);
     presentUiNow();
-    waitForNextFrame();
+    waitForNextFrame(false,progress?100:0);
   }
   worker.join();
   setLauncherCpuBoost(false);
@@ -3316,28 +3130,25 @@ static std::vector<BrowserItem> browserItems(const std::string &current,BrowserM
     items.push_back({uiText(pinned?"Unpin folder":"Pin folder"),current,BrowserItemKind::Favorite,true,""});
   }
   items.push_back({uiText("Parent folder"),parentFolder(current),BrowserItemKind::Up,true,""});
-  DIR *dir=opendir(current.c_str());
-  if(!dir){ opened=false; return items; }
-  std::vector<BrowserItem> entries; struct dirent *entry;
-  while((entry=readdir(dir))){
-    if(!strcmp(entry->d_name,".")||!strcmp(entry->d_name,"..")) continue;
-    std::string path=join(current,entry->d_name); struct stat info{};
-    if(stat(path.c_str(),&info)!=0) continue;
-    bool directory=S_ISDIR(info.st_mode);
-    if(!directory&&mode==BrowserMode::SelectFolder) continue;
+  std::vector<FolderEntry> listed;
+  if(!ListFolder(current,listed)&&listed.empty()){ opened=false; return items; }
+  std::vector<BrowserItem> entries;
+  for(const FolderEntry &entry:listed){
+    const bool directory=entry.folder;
+    if(!directory&&(!entry.file||mode==BrowserMode::SelectFolder)) continue;
+    const std::string path=join(current,entry.name);
     if(!directory&&(mode==BrowserMode::SelectFile||mode==BrowserMode::SelectCard)&&!extensions.empty()){
       const size_t dot=path.find_last_of('.');
       std::string extension=dot==std::string::npos?std::string{}:path.substr(dot);
       std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char value){return (char)std::tolower(value);});
       const std::string extensionList=","+std::string(extensions)+",";
-      const bool executable=extensionList.find(",.elf,")!=std::string::npos&&discExecutableName(entry->d_name);
+      const bool executable=extensionList.find(",.elf,")!=std::string::npos&&discExecutableName(entry.name);
       if(!executable&&(extension.empty()||extensionList.find(","+extension+",")==std::string::npos)) continue;
     }
-    entries.push_back({std::string(entry->d_name)+(directory?"/":""),path,
+    entries.push_back({entry.name+(directory?"/":""),path,
                        directory?BrowserItemKind::Directory:BrowserItemKind::File,directory,
-                       directory?"":humanBytes((uint64_t)info.st_size)});
+                       directory?"":humanBytes(entry.size)});
   }
-  closedir(dir);
   std::sort(entries.begin(),entries.end(),[](const BrowserItem &left,const BrowserItem &right){
     if(left.directory!=right.directory) return left.directory>right.directory;
     return strcasecmp(left.label.c_str(),right.label.c_str())<0;
@@ -3430,6 +3241,7 @@ static std::string runFileBrowser(const std::string &start,BrowserMode mode,cons
   std::string current=normalizeLocationPath(start);
   if(!current.empty()&&!ensurePathMounted(current)) current.clear();
   int sel=0;
+  std::string left;   // the folder that was open before its parent
   std::vector<BrowserItem> items;
   const auto row=[&](int index){
     const BrowserItem &item=items[index];
@@ -3456,6 +3268,9 @@ static std::string runFileBrowser(const std::string &start,BrowserMode mode,cons
     bool opened=false; items=browserItemsResponsive(current,mode,opened,extensions,networkShares);
     if(!opened){ modalMessage(uiText("Folder unavailable").c_str(),{current,"",uiText("The device may be disconnected.")}); current.clear(); sel=0; continue; }
     const int n=(int)items.size(); if(n==0){ current.clear(); continue; }
+    if(!left.empty()) for(int index=0;index<n;index++)
+      if(items[index].kind!=BrowserItemKind::Up&&pathIdentity(items[index].path)==pathIdentity(left)) sel=index;
+    left.clear();
     sel=std::max(0,std::min(sel,n-1));
     list.Reset();
     bool rebuild=false;
@@ -3467,7 +3282,7 @@ static std::string runFileBrowser(const std::string &start,BrowserMode mode,cons
         if(railLeaving()) return {};
         if(input.kind==RowInput::Back){
           if(current.empty()) return {};
-          current=parentFolder(current); sel=0; rebuild=true;
+          left=current; current=parentFolder(current); sel=0; rebuild=true;
         } else if(input.kind==RowInput::Button){
           if(input.value==BTN_X){ if(browserActions(items[sel],mode,list.RowRect(sel))) rebuild=true; }
           else if(input.value==BTN_Y&&mode==BrowserMode::Manage&&!current.empty()&&!g_fileClipboard.path.empty()){ executePaste(current); rebuild=true; }
@@ -3477,7 +3292,7 @@ static std::string runFileBrowser(const std::string &start,BrowserMode mode,cons
           if((mode==BrowserMode::SelectFile||mode==BrowserMode::SelectCard)&&item.kind==BrowserItemKind::File) return item.path;
           if(item.kind==BrowserItemKind::Paste){ executePaste(current); rebuild=true; }
           else if(item.kind==BrowserItemKind::Favorite){ toggleFavorite(current); rebuild=true; }
-          else if(item.kind==BrowserItemKind::Up){ current=item.path; sel=0; rebuild=true; }
+          else if(item.kind==BrowserItemKind::Up){ left=current; current=item.path; sel=0; rebuild=true; }
           else if(item.kind==BrowserItemKind::ManageSmb){ networkSharesScreen(); sel=0; rebuild=true; }
           else if(item.kind==BrowserItemKind::Directory){ current=item.path; sel=0; rebuild=true; }
           else if(item.kind==BrowserItemKind::Location||item.kind==BrowserItemKind::Smb){
@@ -5394,13 +5209,8 @@ static void drawGameMenu(Game &game,int selection){
 }
 static int perGameMenu(Game &g) {
   int sel=0;
-  std::string gp = std::string(GAMECFG_DIR) + "/" + g.key + ".ini";
-  std::string pathGp = std::string(GAMECFG_DIR) + "/" + g.pathKey + ".ini";
-  std::string legacyGp = std::string(GAMECFG_DIR) + "/" + g.legacyKey + ".ini";
-  if(regularFileExists(gp)) storeLoad(g_game,gp.c_str());
-  else if(!g.pathKey.empty()&&regularFileExists(pathGp)) storeLoad(g_game,pathGp.c_str());
-  else if(g.legacyUnique&&!g.legacyKey.empty()&&regularFileExists(legacyGp)) storeLoad(g_game,legacyGp.c_str());
-  else g_game.kv.clear();
+  const std::string gp=std::string(GAMECFG_DIR)+"/"+g.key+".ini";
+  storeLoad(g_game,gp.c_str());
   migrateThreadChoices(g_game);
   const PageScope page([&]{ drawGameMenu(g,sel); });
   beginScreenFx();
@@ -5441,7 +5251,6 @@ static int perGameMenu(Game &g) {
             if(g_game.kv.empty()){
               if(remove(gp.c_str())!=0&&errno!=ENOENT) saved=false;
             } else saved=storeSave(g_game,gp.c_str());
-            if(saved){ if(pathGp!=gp) remove(pathGp.c_str()); if(g.legacyUnique&&legacyGp!=gp) remove(legacyGp.c_str()); }
             g.hasCfg=saved&&!g_game.kv.empty();
             if(!saved) modalMessageStatic("Game settings",{"Could not save the per-game settings."});
           }
@@ -5450,8 +5259,6 @@ static int perGameMenu(Game &g) {
             if(promptText("Rename game", g.title.c_str(), buf, sizeof(buf))){
               g.title = buf;
               storeSet(g_titles, g.key.c_str(), buf);
-              if(!g.pathKey.empty()) storeRemove(g_titles,g.pathKey.c_str());
-              if(g.legacyUnique&&!g.legacyKey.empty()) storeRemove(g_titles,g.legacyKey.c_str());
               storeSave(g_titles, TITLES_INI);
             }
           }
@@ -5465,8 +5272,6 @@ static int perGameMenu(Game &g) {
           }
           else if(sel==MENU_CLEAR&&confirmBoxStatic("Clear game settings?",{"This game's settings return to the global settings."},"Clear")){
             g_game.kv.clear(); remove(gp.c_str());
-            if(!g.pathKey.empty()) remove(pathGp.c_str());
-            if(g.legacyUnique&&!g.legacyKey.empty()) remove(legacyGp.c_str());
             g.hasCfg=false; toastStatic("Game settings cleared");
           }
           else if(sel==MENU_DELETE){
@@ -5481,17 +5286,6 @@ static int perGameMenu(Game &g) {
               storeRemovePrefix(g_global,("Artwork/"+g.key+"/").c_str());
               g_favorites.erase(g.key);saveLibraryOrganization();
               remove(gp.c_str());
-              if(!g.pathKey.empty()){
-                remove((std::string(COVERS_DIR)+"/"+g.pathKey+".png").c_str());
-                remove(pathGp.c_str());
-                storeRemove(g_titles,g.pathKey.c_str()); storeRemove(g_recent,g.pathKey.c_str());
-              }
-              if(g.legacyUnique&&!g.legacyKey.empty()){
-                remove((std::string(COVERS_DIR)+"/"+g.legacyKey+".png").c_str());
-                remove(legacyGp.c_str());
-                storeRemove(g_titles,g.legacyKey.c_str());
-                storeRemove(g_recent,g.legacyKey.c_str());
-              }
               storeRemove(g_titles,g.key.c_str()); storeSave(g_titles,TITLES_INI);
               storeRemove(g_recent,g.key.c_str()); storeSave(g_recent,RECENT_INI);
               toastStatic("Game deleted");
@@ -5545,31 +5339,26 @@ static long long setupFileBytes(const char *path) {
   return stat(path,&st)==0&&S_ISREG(st.st_mode)?(long long)st.st_size:0;
 }
 
-static bool extractFromRomfs(const char *src, const char *dst, bool force=false) {
-
+static bool extractFromRomfs(const char *src,const char *dst) {
   struct stat ss{},ds{};
   if(stat(src,&ss)!=0||!S_ISREG(ss.st_mode)||!recoverAtomicFile(dst)) return false;
-  if (!force && stat(dst,&ds)==0 && ds.st_size==ss.st_size) return true;
-  std::string tmp = std::string(dst) + ".tmp";
-  FILE *in=fopen(src,"rb"), *out=fopen(tmp.c_str(),"wb");
-  if(!in||!out){ if(in)fclose(in); if(out)fclose(out); return false; }
-  static char buf[1<<16]; size_t n; bool ok=true;
-  while((n=fread(buf,1,sizeof(buf),in))>0){
-    if(fwrite(buf,1,n,out)!=n){ ok=false; break; }
-    setupTick((long long)n);
+  const std::string tmp=std::string(dst)+".tmp";
+  FILE *in=fopen(src,"rb"),*out=fopen(tmp.c_str(),"wb");
+  if(!in||!out){ if(in) fclose(in); if(out) fclose(out); return false; }
+  std::vector<char> buffer(1024*1024);
+  bool ok=true;
+  while(const size_t count=fread(buffer.data(),1,buffer.size(),in)){
+    if(fwrite(buffer.data(),1,count,out)!=count){ ok=false; break; }
+    setupTick((long long)count);
     if(g_setupAborted){ ok=false; break; }
   }
   if(ferror(in)) ok=false;
   if(fflush(out)!=0||fsync(fileno(out))!=0) ok=false;
-  if(fclose(in)!=0) ok=false;
+  fclose(in);
   if(fclose(out)!=0) ok=false;
-  if(!ok){ remove(tmp.c_str()); return false; }
-  struct stat temporary{};
-  if(stat(tmp.c_str(),&temporary)!=0||temporary.st_size!=ss.st_size||!replaceAtomic(dst,tmp)){
-    remove(tmp.c_str());
-    return false;
-  }
-  return stat(dst,&ds)==0 && ds.st_size==ss.st_size;
+  if(ok&&stat(tmp.c_str(),&ds)==0&&ds.st_size==ss.st_size&&replaceAtomic(dst,tmp)) return true;
+  remove(tmp.c_str());
+  return false;
 }
 
 static std::string readFirstLine(const std::string &path) {
@@ -5595,7 +5384,7 @@ static bool ensureEmu(const char *core) {
     return true;
   launcherLog("extracting %s (%lld bytes, sha256 %s)",core,(long long)sourceStat.st_size,expected.c_str());
   remove(marker.c_str());
-  if(!extractFromRomfs(source.c_str(),destination.c_str(),true)) return false;
+  if(!extractFromRomfs(source.c_str(),destination.c_str())) return false;
   return expected.empty()||writeAtomicText(marker,expected+"\n");
 }
 
@@ -5636,15 +5425,12 @@ static bool writeLaunchHandoff(const std::string &gamePath,const std::string &bo
 
 // A game's launch: the global settings into inis/PCSX2.ini, the game's own through the handoff, the renderer's core out
 // of romfs. False, after a message, when a step failed.
-static bool prepareLaunch(const std::string &key,const std::string &pathKey,const std::string &legacyKey,
-                          bool legacyUnique,const std::string &gamePath,std::string &emulatorNro) {
+static bool prepareLaunch(const std::string &key,const std::string &gamePath,std::string &emulatorNro) {
   launcherLog("launching %s",gamePath.c_str());
   Store effective=g_global;
   Store overrides;
   if(!key.empty()){
-    std::string profile=std::string(GAMECFG_DIR)+"/"+key+".ini";
-    if(!regularFileExists(profile)&&!pathKey.empty()) profile=std::string(GAMECFG_DIR)+"/"+pathKey+".ini";
-    if(!regularFileExists(profile)&&legacyUnique&&!legacyKey.empty()) profile=std::string(GAMECFG_DIR)+"/"+legacyKey+".ini";
+    const std::string profile=std::string(GAMECFG_DIR)+"/"+key+".ini";
     storeLoad(overrides,profile.c_str());
     migrateThreadChoices(overrides);
     if(!overrides.kv.empty()) launcherLog("per-game settings: %s (%zu values)",profile.c_str(),overrides.kv.size());
@@ -6350,14 +6136,10 @@ int main(int argc, char **argv){
   // under the cursor; once they have, the selection follows its stable key.
   bool keepLibrarySelection=false;
   bool running=true,launch=false,userExit=false;
-  std::string launchKey,launchPathKey,launchLegacyKey,launchPath;
-  bool launchLegacyUnique=false;
+  std::string launchKey,launchPath;
   auto selectGame=[&](Game &game){
     recordPlayed(game);
     launchKey=game.key;
-    launchPathKey=game.pathKey;
-    launchLegacyKey=game.legacyKey;
-    launchLegacyUnique=game.legacyUnique;
     launchPath=game.path;
     launch=true;
     running=false;
@@ -6603,7 +6385,7 @@ libraryLoop:
   bool willChain=false;
   std::string emulatorNro;
   if(launch&&envHasNextLoad())
-    willChain=prepareLaunch(launchKey,launchPathKey,launchLegacyKey,launchLegacyUnique,launchPath,emulatorNro);
+    willChain=prepareLaunch(launchKey,launchPath,emulatorNro);
   else if(launch)
     modalMessageStatic("Launch failed",{"This loader cannot start another program: open ARMSX2-nx from the Homebrew Menu."});
   if(launch&&!willChain){
