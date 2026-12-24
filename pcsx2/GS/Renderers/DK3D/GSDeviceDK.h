@@ -188,8 +188,6 @@ private:
 	}
 	// Issue a deko3d barrier and stop image generation if the image cache was marked
 	void IssueBarrier(DkBarrier mode, u32 invalidate_flags);
-	// Binds target 0's blend state with the destination alpha factor it asks for.
-	void BindBlendState(const DkBlendState& state);
 	// Before a draw with a depth target: keeps Zcull off the draws whose shader writes the depth (Switch only).
 	void SetZcullForDraw(bool shader_depth);
 	// drako3d runs copies (uploads, image copies, blits, readbacks) on Ampere's copy engine, concurrently with the 3D
@@ -409,8 +407,8 @@ private:
 
 	DkFence m_readback_fence{};
 	bool m_readback_pending = false;
-	// ZcullRegion is off; Zcull missed a depth write since its last invalidate
-	bool m_zcull_region_off = false;
+	// Zcull is off; it missed a depth write since its last invalidate
+	bool m_zcull_off = false;
 	bool m_zcull_stale = false;
 
 	// Queue submissions made and known finished, counted together

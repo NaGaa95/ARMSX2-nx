@@ -20,16 +20,6 @@ namespace
 	{
 		return (value + align - 1) & ~(align - 1);
 	}
-
-	DkTileSize PickTileSize(int height, bool compressed)
-	{
-		const u32 rows = AlignUp(static_cast<u32>(std::max(1, height)), compressed ? 4u : 1u) / (compressed ? 4u : 1u);
-		const u32 gobs = (rows + rows / 2 + 7) / 8;
-		u32 tile = gobs >= 16 ? 4 : gobs >= 8 ? 3 : gobs >= 4 ? 2 : gobs >= 2 ? 1 : 0;
-		while (tile != 0 && rows <= (8u << (tile - 1)))
-			--tile;
-		return static_cast<DkTileSize>(tile);
-	}
 } // namespace
 
 DkImageFormat GSTextureDK::LookupFormat(Format format, bool& is_depth)
@@ -83,9 +73,6 @@ std::unique_ptr<GSTextureDK> GSTextureDK::Create(DkDevice device, GSDeviceDK* de
 								 ? (DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine)
 								 : 0;
 	}
-
-	layout_maker.flags |= DkImageFlags_CustomTileSize;
-	layout_maker.tileSize = PickTileSize(height, IsCompressedFormat(format));
 
 	DkImageLayout layout;
 	dkImageLayoutInitialize(&layout, &layout_maker);

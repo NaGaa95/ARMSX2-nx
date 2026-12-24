@@ -48,7 +48,15 @@ else
 fi
 
 cd "${ROOT}"
-if [[ "${RENDERER}" != deko3d ]]; then
+if [[ "${RENDERER}" == deko3d ]]; then
+	# mesa-nx's newest deko3d goes over devkitPro's
+	DEKO3D_SDK_ZIP="$(printf '%s\n' "${ROOT}"/../mesa-nx/dist/deko3d-*-switch-horizon-sdk.zip | sort -V | tail -n 1)"
+	if [[ -f "${DEKO3D_SDK_ZIP}" ]] &&
+		! bsdtar -xOf "${DEKO3D_SDK_ZIP}" opt/devkitpro/libnx/deko3d.sha256 | (cd "${DEVKITPRO}" && sha256sum --check --status 2>/dev/null); then
+		echo "Installing ${DEKO3D_SDK_ZIP##*/}"
+		bsdtar -xmf "${DEKO3D_SDK_ZIP}" -C "${DEVKITPRO}" --strip-components 2
+	fi
+else
 	bash "${ROOT}/switch/deps/prepare_mesa_sdk_switch.sh" "" "${ROOT}/switch/deps/switch_mesa_sdk"
 fi
 

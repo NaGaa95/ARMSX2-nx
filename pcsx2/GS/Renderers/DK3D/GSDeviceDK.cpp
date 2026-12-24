@@ -772,7 +772,7 @@ bool GSDeviceDK::CreateDeviceObjects()
 #endif
 	Horizon::Breadcrumb("DK3D: dkQueueCreate");
 	m_queue = dkQueueCreate(&queue_maker);
-	m_zcull_region_off = m_zcull_stale = false;
+	m_zcull_off = m_zcull_stale = false;
 	if (!m_queue)
 		return false;
 	Horizon::Breadcrumb("DK3D: queue created");
@@ -896,41 +896,22 @@ void GSDeviceDK::IssueBarrier(DkBarrier mode, u32 invalidate_flags)
 #endif
 }
 
-void GSDeviceDK::BindBlendState(const DkBlendState& state)
-{
-	dkCmdBufBindBlendStates(m_cmdbuf, 0, &state, 1);
-#ifndef __SWITCH2__
-	// deko3d's dkCmdBufBindBlendStates writes the destination colour factor into the destination alpha factor's
-	// register too (drako3d writes the right one), so every blend added the target's alpha times that factor to the
-	// alpha it wrote. Target 0's register again, with the alpha factor, encoded as deko3d encodes a factor.
-	const u32 factor = static_cast<u32>(state.dstAlphaBlendFactor);
-	const u32 words[2] = {0x20010786u, (factor & 0x1Fu) | ((factor & 0x20u) ? 0xC000u : 0u)};
-	dkCmdBufReplayCmds(m_cmdbuf, words, 2);
-#endif
-}
-
 void GSDeviceDK::SetZcullForDraw(bool shader_depth)
 {
 #ifndef __SWITCH2__
 	// Zcull keeps a depth per tile, taken from the triangles, and passes or rejects whole tiles of later draws on it.
 	// It cannot follow a depth the shader writes (floored or clamped draws, depth converts) or one the copy engine
-	// writes, and deko3d does nothing about either. Those draws run with its region off (0x3F, what a queue made
-	// without Zcull has), and it is invalidated before the next draw that uses it: with 0x19, as deko3d does when the
-	// depth target changes. dkCmdBufBarrier's DkInvalidateFlags_Zcull writes 0, which does nothing.
-	u32 words[2];
-	u32 count = 0;
-	if (shader_depth != m_zcull_region_off)
+	// writes. Those draws run without it, and it is invalidated before the next draw that uses it.
+	if (shader_depth != m_zcull_off)
 	{
-		m_zcull_region_off = shader_depth;
-		words[count++] = (4u << 29) | ((shader_depth ? 0x3Fu : 0u) << 16) | 0x564u; // ZcullRegion
+		m_zcull_off = shader_depth;
+		dkCmdBufSetZcullEnable(m_cmdbuf, !shader_depth);
 	}
 	if (!shader_depth && m_zcull_stale)
 	{
 		m_zcull_stale = false;
-		words[count++] = (4u << 29) | (0x19u << 16) | 0x4B2u; // InvalidateZcull
+		dkCmdBufBarrier(m_cmdbuf, DkBarrier_None, DkInvalidateFlags_Zcull);
 	}
-	if (count)
-		dkCmdBufReplayCmds(m_cmdbuf, words, count);
 	m_zcull_stale |= shader_depth;
 #endif
 }
@@ -1254,7 +1235,7 @@ void GSDeviceDK::DoStretchRectImpl(GSTextureDK* sTex, const GSVector4& sRect, GS
 	{
 		DkBlendState blend_state;
 		dkBlendStateDefaults(&blend_state);
-		BindBlendState(blend_state);
+		dkCmdBufBindBlendStates(m_cmdbuf, 0, &blend_state, 1);
 	}
 
 	DkDepthStencilState depth_state;
@@ -1953,7 +1934,7 @@ void GSDeviceDK::RenderImGui()
 	dkBlendStateSetOps(&blend_state, DkBlendOp_Add, DkBlendOp_Add);
 	dkBlendStateSetFactors(&blend_state, DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha, DkBlendFactor_One,
 		DkBlendFactor_Zero);
-	BindBlendState(blend_state);
+	dkCmdBufBindBlendStates(m_cmdbuf, 0, &blend_state, 1);
 
 	DkColorWriteState color_write_state;
 	dkColorWriteStateDefaults(&color_write_state);
@@ -3221,7 +3202,7 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 			}
 		}
 		dkCmdBufBindColorState(m_cmdbuf, &color_state);
-		BindBlendState(blend_state);
+		dkCmdBufBindBlendStates(m_cmdbuf, 0, &blend_state, 1);
 	};
 
 	auto bind_color_mask = [&](u32 wrgba, bool force) {
@@ -3592,7 +3573,7 @@ GSTextureDK* GSDeviceDK::SetupPrimitiveTrackingDATE(GSHWDrawConfig& config)
 	dkBlendStateSetOps(&blend_state, DkBlendOp_Min, DkBlendOp_Min);
 	dkBlendStateSetFactors(&blend_state, DkBlendFactor_One, DkBlendFactor_Zero, DkBlendFactor_One,
 		DkBlendFactor_Zero);
-	BindBlendState(blend_state);
+	dkCmdBufBindBlendStates(m_cmdbuf, 0, &blend_state, 1);
 
 	DkColorWriteState color_write_state;
 	dkColorWriteStateDefaults(&color_write_state);
