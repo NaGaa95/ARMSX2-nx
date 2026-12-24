@@ -7,7 +7,8 @@
 #
 # Usage: switch/build-switch.sh deko3d|vulkan|opengl
 # Environment: BUILD_JOBS (all cores), ARMSX2_VERSION (1.0.4), SWITCH_BUILD_DIR (build-switch-<renderer>),
-#              ARMSX2_SWITCH_MESA_SDK_ZIP (mesa-nx's unified Switch SDK zip: NVK, EGL and OpenGL), UAM_ROOT (../uam),
+#              ARMSX2_SWITCH_MESA_SDK_ZIP (mesa-nx's unified Switch SDK zip: NVK, EGL and OpenGL; the newest one in
+#              ../mesa-nx/dist), UAM_ROOT (../uam),
 #              ARMSX2_LIBUSBHSFS_SOURCE (a checkout of the pinned libusbhsfs revision, instead of fetching it),
 #              ARMSX2_LIBSMB2_SOURCE (the same for libsmb2).
 set -euo pipefail
@@ -48,9 +49,7 @@ fi
 
 cd "${ROOT}"
 if [[ "${RENDERER}" != deko3d ]]; then
-	bash "${ROOT}/switch/deps/prepare_mesa_sdk_switch.sh" \
-		"${ARMSX2_SWITCH_MESA_SDK_ZIP:-${ROOT}/../mesa-nx/dist/mesa-26.3.1-switch-unified-horizon-sdk.zip}" \
-		"${ROOT}/switch/deps/switch_mesa_sdk"
+	bash "${ROOT}/switch/deps/prepare_mesa_sdk_switch.sh" "" "${ROOT}/switch/deps/switch_mesa_sdk"
 fi
 
 EXTRA_ARGS=()
