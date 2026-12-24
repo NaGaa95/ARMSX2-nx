@@ -1826,6 +1826,7 @@ static bool pathAtOrBelow(const std::string &path,const std::string &root);
 // their own. A library scan waits for those its folders are on (scanGames).
 struct SmbAutoMountState {
   std::atomic_bool cancel{false};
+  std::atomic_bool tried{false};      // all of them once: a library scan does not wait any longer
   std::atomic_bool complete{false};
   std::vector<std::string> ids;
   std::mutex mutex;
@@ -1852,15 +1853,25 @@ static void startAutoMountShares(const std::string &requiredPath={}) {
   auto state=std::make_shared<SmbAutoMountState>();
   for(const auto &share:shares) state->ids.push_back(share.id);
   g_smbAutoMount=state;
-  g_smbAutoMountThread=std::thread([state,shares=std::move(shares)]{
-    for(const auto &share:shares){
-      if(state->cancel.load(std::memory_order_acquire)) break;
-      std::string error;
-      if(SwitchStorage::MountSmb(share,&error,&state->cancel)){
-        std::lock_guard<std::mutex> lock(state->mutex);
-        state->mountedRoots.push_back(SwitchStorage::SmbRootPath(share.id));
+  g_smbAutoMountThread=std::thread([state,shares=std::move(shares)]() mutable {
+    // The Wi-Fi or the server may still be waking up: a share that can't be reached is tried again, for a minute.
+    for(const int pause:{5,10,20,40,0}){
+      for(auto share=shares.begin();share!=shares.end()&&!state->cancel;){
+        if(!SwitchStorage::MountSmb(*share,nullptr,&state->cancel)){
+          ++share;
+          continue;
+        }
+        {
+          std::lock_guard<std::mutex> lock(state->mutex);
+          state->mountedRoots.push_back(SwitchStorage::SmbRootPath(share->id));
+        }
+        share=shares.erase(share);
+        wakeUi();
       }
+      state->tried=true;
       wakeUi();
+      for(int wait=0;wait<pause*10&&!shares.empty()&&!state->cancel;++wait) svcSleepThread(100'000'000);
+      if(shares.empty()||state->cancel) break;
     }
     state->complete.store(true,std::memory_order_release);
     wakeUi();
@@ -2062,7 +2073,7 @@ static void scanGames(const std::vector<std::string> &sourcePaths)
     const auto connecting=[&](const std::string &storageId){
       if(!autoMount||storageId.rfind("smb:",0)!=0) return false;
       const std::string id=storageId.substr(4);
-      return !autoMount->complete.load(std::memory_order_acquire)&&
+      return !autoMount->tried.load(std::memory_order_acquire)&&
              std::find(autoMount->ids.begin(),autoMount->ids.end(),id)!=autoMount->ids.end()&&
              !SwitchStorage::IsSmbMounted(id);
     };
@@ -6272,8 +6283,9 @@ libraryLoop:
     {
       // Shares connected after the library was scanned (Manage SMB shares): their game folders are scanned again.
       const auto mountRun=g_smbAutoMount;
+      const bool scanWaits=mountRun&&mountRun==g_scannedAutoMount.lock()&&!mountRun->tried;
       const auto mountedRoots=pumpAutoMountShares();
-      if(mountRun&&mountRun!=g_scannedAutoMount.lock()&&
+      if(mountRun&&!scanWaits&&
          std::any_of(gamePaths.begin(),gamePaths.end(),[&](const std::string &path){
            return std::any_of(mountedRoots.begin(),mountedRoots.end(),[&](const std::string &root){ return pathAtOrBelow(path,root); });
          })){

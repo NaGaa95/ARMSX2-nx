@@ -25,29 +25,11 @@ struct SmbShare
 
 struct Location
 {
-  // Stable across umsN: renumbering.  When a disk has no serial number the
-  // identifier is best-effort and also incorporates its model and capacity.
+  // The same whatever umsN: the drive gets
   std::string id;
   std::string path;
   std::string label;
   std::string mount_alias;
-  std::string physical_id;
-  std::string serial_number;
-  std::uint16_t vendor_id = 0;
-  std::uint16_t product_id = 0;
-  std::uint8_t lun = 0;
-  std::uint32_t partition = 0;
-  std::uint8_t filesystem_type = 0;
-  std::uint64_t capacity = 0;
-};
-
-enum class SmbConnectionState
-{
-  Disconnected,
-  Connecting,
-  Connected,
-  Reconnecting,
-  Failed,
 };
 
 struct UsbSnapshot
@@ -70,8 +52,6 @@ void SetUsbStatusCallback(UsbStatusCallback callback, void* user_data = nullptr)
 // Diff Location::id against the previous snapshot for targeted hotplug updates.
 UsbSnapshot GetUsbSnapshot();
 std::vector<Location> ListUsbLocations();
-// Resolves a stable Location::id to its current umsN:/ mount path.
-std::string ResolveUsbPath(const std::string& id);
 // Flushes/unmounts every partition on the physical disk containing id and
 // stops its logical units. The disk may be unplugged after this returns true.
 bool SafelyEjectUsb(const std::string& id, std::string* error = nullptr);
@@ -84,17 +64,10 @@ bool MountSmb(const SmbShare& share, std::string* error = nullptr,
 bool UnmountSmb(const std::string& id);
 // False for a share whose connection dropped.
 bool IsSmbMounted(const std::string& id);
-SmbConnectionState GetSmbConnectionState(const std::string& id);
-bool ReconnectSmb(const std::string& id, std::string* error = nullptr,
-                  const std::atomic_bool* cancel = nullptr);
 std::string SmbRootPath(const std::string& id);
 std::string SmbBrowsePath(const SmbShare& share);
-// Compatibility helpers used by the emulator-side launch bridge. The SDL
-// launcher keeps its live Store model, while a directly launched core only has
-// the persisted launcher.ini available.
+// The shares in the launcher's launcher.ini, for a core.
 std::vector<SmbShare> LoadSmbShares(const std::string& ini_path);
-void InitializeFromConfig(const std::string& ini_path, bool initialize_usb = true,
-                          std::vector<std::string>* errors = nullptr);
 
 void Shutdown();
 }  // namespace SwitchStorage
