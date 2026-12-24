@@ -1,10 +1,12 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <string>
 
 enum class RetroAchievementsLoginResult {
   Success,
+  Cancelled,
   NetworkUnavailable,
   HttpError,
   InvalidCredentials,
@@ -19,6 +21,6 @@ struct RetroAchievementsLoginResponse {
 
 RetroAchievementsLoginResult retroAchievementsLoginWithPassword(
     const std::string &username, const char *password,
-    RetroAchievementsLoginResponse &response);
+    RetroAchievementsLoginResponse &response, const std::atomic_bool &cancel);
 
 void retroAchievementsClearSecret(void *data, std::size_t size);

@@ -19,6 +19,10 @@ struct ResponseBuffer {
   bool overflow = false;
 };
 
+int transferProgress(void *cancel, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+  return static_cast<const std::atomic_bool *>(cancel)->load() ? 1 : 0;
+}
+
 std::size_t writeResponse(void *contents, std::size_t size, std::size_t count,
                           void *userdata) {
   auto *buffer = static_cast<ResponseBuffer *>(userdata);
@@ -133,7 +137,7 @@ void retroAchievementsClearSecret(void *data, std::size_t size) {
 
 RetroAchievementsLoginResult retroAchievementsLoginWithPassword(
     const std::string &username, const char *password,
-    RetroAchievementsLoginResponse &response) {
+    RetroAchievementsLoginResponse &response, const std::atomic_bool &cancel) {
   response = {};
   if (username.empty() || !password || !password[0]) {
     response.error = "Enter both a username and password.";
@@ -190,6 +194,9 @@ RetroAchievementsLoginResult retroAchievementsLoginWithPassword(
   curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
   curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+  curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+  curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, transferProgress);
+  curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &cancel);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
 #if LIBCURL_VERSION_NUM >= 0x075500
@@ -207,13 +214,18 @@ RetroAchievementsLoginResult retroAchievementsLoginWithPassword(
   curl_easy_cleanup(curl);
   retroAchievementsClearSecret(post.data(), post.size());
 
+  if (curl_result == CURLE_ABORTED_BY_CALLBACK)
+    return RetroAchievementsLoginResult::Cancelled;
   if (curl_result != CURLE_OK || body.overflow) {
     response.error = "Could not contact RetroAchievements. Check your internet connection.";
     return RetroAchievementsLoginResult::NetworkUnavailable;
   }
+  if (status_code == 401 || status_code == 403) {
+    response.error = "The username or password was rejected.";
+    return RetroAchievementsLoginResult::InvalidCredentials;
+  }
   if (status_code < 200 || status_code >= 300) {
-    response.error = "RetroAchievements returned HTTP " +
-                     std::to_string(status_code) + ".";
+    response.error = "RetroAchievements is not available. Try again later.";
     return RetroAchievementsLoginResult::HttpError;
   }
 

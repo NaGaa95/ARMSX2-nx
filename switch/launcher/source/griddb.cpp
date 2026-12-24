@@ -14,7 +14,9 @@
 #include <vector>
 
 static constexpr size_t MAX_BODY = 24u * 1024 * 1024;
-static bool g_networkReady = false;
+static bool g_networkReady = false, g_ownSockets = false;
+// Requests never overlap. They share this one, so that a server is only connected to once.
+static CURL *g_curl = nullptr;
 struct Buf { std::string data; };
 static size_t write_cb(void *p, size_t sz, size_t n, void *u) {
   Buf *b = (Buf *)u;
@@ -38,8 +40,10 @@ static bool http_get(const std::string &url, const std::string &bearer,
   if (code) *code = 0;
   if (cancel && cancel->load(std::memory_order_acquire)) return false;
   if (!g_networkReady) return false;
-  CURL *c = curl_easy_init();
+  if (!g_curl) g_curl = curl_easy_init();
+  CURL *c = g_curl;
   if (!c) return false;
+  curl_easy_reset(c);
   Buf b;
   struct curl_slist *hdr = nullptr;
   if (!bearer.empty()) {
@@ -59,7 +63,8 @@ static bool http_get(const std::string &url, const std::string &bearer,
   curl_easy_setopt(c, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
   curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
 #endif
-  curl_easy_setopt(c, CURLOPT_TIMEOUT, 25L);
+  curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+  curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 15L);
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 8L);
   curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
   curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, transfer_progress);
@@ -71,7 +76,6 @@ static bool http_get(const std::string &url, const std::string &bearer,
   curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &hc);
   if (code) *code = hc;
   if (hdr) curl_slist_free_all(hdr);
-  curl_easy_cleanup(c);
   out.swap(b.data);
   return rc == CURLE_OK;
 }
@@ -263,9 +267,12 @@ static bool json_object_number(const std::string &object, const char *field, lon
 
 bool griddb_global_init(void) {
   if (g_networkReady) return true;
-  if (R_FAILED(socketInitializeDefault())) return false;
+  // (the network shares may have started them)
+  const Result sockets = socketInitializeDefault();
+  if (R_FAILED(sockets) && sockets != MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized)) return false;
+  g_ownSockets = R_SUCCEEDED(sockets);
   if (curl_global_init(CURL_GLOBAL_ALL) != CURLE_OK) {
-    socketExit();
+    if (g_ownSockets) socketExit();
     return false;
   }
   g_networkReady = true;
@@ -273,8 +280,10 @@ bool griddb_global_init(void) {
 }
 void griddb_global_exit(void) {
   if (!g_networkReady) return;
+  curl_easy_cleanup(g_curl);
+  g_curl = nullptr;
   curl_global_cleanup();
-  socketExit();
+  if (g_ownSockets) socketExit();
   g_networkReady = false;
 }
 

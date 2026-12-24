@@ -26,6 +26,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <condition_variable>
 #include <unordered_set>
@@ -3889,25 +3890,26 @@ static void runSettings(int scr, const char *ctx) {
     waitForNextFrame();
   }
 }
+static int updatePercent(const LauncherUpdateSnapshot &snapshot) {
+  const uint64_t total=snapshot.release.assetSize;
+  return total?(int)std::min<uint64_t>(100,snapshot.downloaded*100/total):0;
+}
+
 static std::string launcherUpdateStatusText() {
   const LauncherUpdateSnapshot snapshot=LauncherUpdate_GetSnapshot();
   switch(snapshot.state){
-    case LauncherUpdateState::Checking: return "Checking...";
-    case LauncherUpdateState::UpdateAvailable: return snapshot.release.tag+" available";
-    case LauncherUpdateState::UpToDate: return "Up to date";
-    case LauncherUpdateState::Downloading: {
-      const uint64_t total=snapshot.total?snapshot.total:snapshot.release.assetSize;
-      const uint64_t percent=total?std::min<uint64_t>(100,snapshot.downloaded*100/total):0;
-      return "Downloading "+std::to_string(percent)+"%";
-    }
-    case LauncherUpdateState::ReadyToInstall: return "Ready to install";
-    case LauncherUpdateState::Installing: return "Installing...";
-    case LauncherUpdateState::Installed: return "Ready to exit";
-    case LauncherUpdateState::Cancelled: return "Cancelled";
-    case LauncherUpdateState::Error: return "Check failed";
+    case LauncherUpdateState::Checking: return uiText("Checking...");
+    case LauncherUpdateState::UpdateAvailable: return snapshot.release.tag+" "+uiText("available");
+    case LauncherUpdateState::UpToDate: return uiText("Up to date");
+    case LauncherUpdateState::Downloading: return uiText("Downloading")+" "+std::to_string(updatePercent(snapshot))+"%";
+    case LauncherUpdateState::ReadyToInstall:
+    case LauncherUpdateState::Installing: return uiText("Installing...");
+    case LauncherUpdateState::Installed: return uiText("Ready to exit");
+    case LauncherUpdateState::Cancelled: return uiText("Cancelled");
+    case LauncherUpdateState::Error: return uiText("Check failed");
     case LauncherUpdateState::Idle: break;
   }
-  return std::string("Installed ")+installedReleaseTag();
+  return uiText("Installed")+" "+installedReleaseTag();
 }
 
 // A tap on the Check for updates button arrives as this made-up controller button.
@@ -4143,16 +4145,17 @@ static bool retroAchievementsSignIn() {
     return false;
   }
 
-  toastStatic("Signing in to RetroAchievements...");
-  g_page();
-  presentUiNow();
   RetroAchievementsLoginResponse response;
-  const RetroAchievementsLoginResult result=
-      retroAchievementsLoginWithPassword(username,password,response);
+  RetroAchievementsLoginResult result{};
+  std::atomic_bool cancel{false};
+  runBusyTask("Signing in to RetroAchievements...",username,[&]{
+    result=retroAchievementsLoginWithPassword(username,password,response,cancel);
+  },&cancel);
   retroAchievementsClearSecret(password,sizeof(password));
+  if(result==RetroAchievementsLoginResult::Cancelled) return false;
   if(result!=RetroAchievementsLoginResult::Success){
     modalMessage(uiText("RetroAchievements sign-in failed").c_str(),{
-      response.error.empty()?"The account could not be signed in.":response.error
+      uiText(response.error.empty()?"The account could not be signed in.":response.error.c_str())
     });
     return false;
   }
@@ -4433,6 +4436,27 @@ static void requestLauncherExitAfterUpdate() {
   g_exitRequested=true;
 }
 
+static std::string updateStatusLine(const LauncherUpdateSnapshot &snapshot,bool cancelling) {
+  const std::string installed="    "+uiText("Installed:")+" "+installedReleaseTag();
+  switch(snapshot.state){
+    case LauncherUpdateState::Idle: return uiText("Ready to check for updates");
+    case LauncherUpdateState::Checking: return uiText("Checking GitHub for the latest release...");
+    case LauncherUpdateState::UpdateAvailable:
+      return uiText("Version")+" "+snapshot.release.tag+" "+uiText("available")+installed;
+    case LauncherUpdateState::UpToDate: return uiText("Up to date")+installed;
+    case LauncherUpdateState::Downloading:
+      if(cancelling) return uiText("Cancelling...");
+      if(snapshot.reconnecting) return uiText("The connection dropped. Trying again...");
+      return uiText("Downloading")+" "+snapshot.release.assetName;
+    case LauncherUpdateState::ReadyToInstall:
+    case LauncherUpdateState::Installing: return uiText("Installing...");
+    case LauncherUpdateState::Installed: return uiText("The update is installed. Start ARMSX2-nx again.");
+    case LauncherUpdateState::Cancelled: return uiText("Update cancelled");
+    case LauncherUpdateState::Error: return uiText(snapshot.error.empty()?"Update failed":snapshot.error.c_str());
+  }
+  return {};
+}
+
 static void runUpdateScreen() {
   if(!g_griddbReady){
     modalMessageStatic("Update check unavailable",{
@@ -4441,13 +4465,14 @@ static void runUpdateScreen() {
     });
     return;
   }
-  LauncherUpdateSnapshot initial=LauncherUpdate_GetSnapshot();
-  if(initial.state==LauncherUpdateState::Idle)
+  const LauncherUpdateState before=LauncherUpdate_GetSnapshot().state;
+  if(before==LauncherUpdateState::Idle||before==LauncherUpdateState::UpToDate)
     LauncherUpdate_StartCheck(installedReleaseTag());
 
   const SettingsPage open;
   int scroll=0;
   bool cancelRequested=false,installedSaved=false;
+  std::optional<StayAwake> awake;
   beginScreenFx();
   for(;;){
     if(!beginUiFrame()){
@@ -4472,9 +4497,12 @@ static void runUpdateScreen() {
     const SDL_FRect panel=pagePanel();
     const float bodyX=panel.x+30,bodyY=panel.y+76,bodyWidth=panel.w-60;
     const bool downloading=snapshot.state==LauncherUpdateState::Downloading;
+    if(!downloading) awake.reset();
+    else if(!awake) awake.emplace();
     const float lineHeight=ui::LineHeight(18);
     const int visibleLines=(int)((panel.y+panel.h-(downloading?84:24)-bodyY)/lineHeight);
-    const auto wrappedLines=ui::Wrap(snapshot.release.notes.empty()?uiText("No release notes were provided."):
+    const auto wrappedLines=ui::Wrap(snapshot.release.tag.empty()?"":
+                                     snapshot.release.notes.empty()?uiText("No release notes were provided."):
                                      cleanReleaseNotes(snapshot.release.notes),bodyWidth-20,18);
     const int maxScroll=std::max(0,(int)wrappedLines.size()-visibleLines);
     scroll=std::max(0,std::min(scroll,maxScroll));
@@ -4507,25 +4535,9 @@ static void runUpdateScreen() {
     }
 
     snapshot=LauncherUpdate_GetSnapshot();
-    drawPageFrame("ARMSX2-nx Update",{},uiText("Installed")+" "+installedReleaseTag());
+    drawPageFrame(uiText("ARMSX2-nx Update"),{},uiText("Installed")+" "+installedReleaseTag());
     ui::Round(panel,22,ui::TILE);
-    std::string status;
-    switch(snapshot.state){
-      case LauncherUpdateState::Idle: status="Ready to check for updates"; break;
-      case LauncherUpdateState::Checking: status="Checking GitHub for the latest release..."; break;
-      case LauncherUpdateState::UpdateAvailable:
-        status="Version "+snapshot.release.tag+" is available    Installed: "+installedReleaseTag(); break;
-      case LauncherUpdateState::UpToDate:
-        status="You are up to date    Installed: "+installedReleaseTag(); break;
-      case LauncherUpdateState::Downloading:
-        status=cancelRequested?"Cancelling download...":"Downloading "+snapshot.release.assetName; break;
-      case LauncherUpdateState::ReadyToInstall: status="Preparing installation..."; break;
-      case LauncherUpdateState::Installing: status="Installing update..."; break;
-      case LauncherUpdateState::Installed: status="Update installed successfully - relaunch ARMSX2-nx manually"; break;
-      case LauncherUpdateState::Cancelled: status="Update cancelled"; break;
-      case LauncherUpdateState::Error: status=snapshot.error.empty()?"Update failed":snapshot.error; break;
-    }
-    ui::Line({bodyX,panel.y+20,bodyWidth,40},status,21,
+    ui::Line({bodyX,panel.y+20,bodyWidth,40},updateStatusLine(snapshot,cancelRequested),21,
       snapshot.state==LauncherUpdateState::Error?ui::WARNING:ui::BLUE,-1,true,true);
     for(int row=0;row<visibleLines&&scroll+row<(int)wrappedLines.size();row++)
       ui::Line({bodyX,bodyY+row*lineHeight,bodyWidth-20,lineHeight},wrappedLines[scroll+row],18,ui::SOFT);
@@ -4535,12 +4547,11 @@ static void runUpdateScreen() {
     }
 
     if(snapshot.state==LauncherUpdateState::Downloading){
-      const uint64_t total=snapshot.total?snapshot.total:snapshot.release.assetSize;
-      const int percent=total?(int)std::min<uint64_t>(100,snapshot.downloaded*100/total):0;
+      const uint64_t total=snapshot.release.assetSize;
       const float barY=panel.y+panel.h-34;
       ui::Progress({bodyX,barY,bodyWidth,12},total?(double)snapshot.downloaded/total:0.0);
       char progress[96];
-      snprintf(progress,sizeof(progress),"%d%%  -  %.1f / %.1f MiB",percent,
+      snprintf(progress,sizeof(progress),"%d%%  -  %.1f / %.1f MiB",updatePercent(snapshot),
         snapshot.downloaded/(1024.0*1024.0),total/(1024.0*1024.0));
       ui::Line({bodyX,barY-36,bodyWidth,28},progress,18,ui::SOFT,0);
       drawFooterHints({{"B","Cancel"}});
@@ -4728,7 +4739,7 @@ static void downloadCover(Game &g,const SDL_FRect &row) {
       key=buffer; storeSet(g_global,"Wrapper/SteamGridDBKey",buffer); storeSave(g_global,LAUNCHER_INI);
       continue;
     }
-    if(result!=GRIDDB_OK&&result!=GRIDDB_NOT_FOUND){ modalMessage(uiText("Cover search failed").c_str(),{gridDbErrorText(result)}); return; }
+    if(result!=GRIDDB_OK&&result!=GRIDDB_NOT_FOUND){ modalMessage(uiText("Cover search failed").c_str(),{uiText(gridDbErrorText(result))}); return; }
     std::vector<std::string> labels={"Custom search..."};
     for(const auto &match:matches) labels.push_back(match.name);
     std::vector<const char*> names; names.reserve(labels.size());
@@ -4748,7 +4759,7 @@ static void downloadCover(Game &g,const SDL_FRect &row) {
   runBusyTask("Loading available artwork",selectedGame.name,
               [&]{ result=griddb_fetch_artworks(key,selectedGame.id,artworks,&artworkCancel); },&artworkCancel);
   if(artworkCancel.load(std::memory_order_acquire)) return;
-  if(result!=GRIDDB_OK){ modalMessage(uiText("Artwork search failed").c_str(),{gridDbErrorText(result)}); return; }
+  if(result!=GRIDDB_OK){ modalMessage(uiText("Artwork search failed").c_str(),{uiText(gridDbErrorText(result))}); return; }
   int artworkIndex=chooseCoverArtwork(artworks,selectedGame.name.c_str());
   if(artworkIndex<0) return;
   std::atomic_bool downloadCancel{false};
@@ -4915,11 +4926,17 @@ static void downloadAllCovers() {
   std::atomic_bool cancel{false};
   std::atomic_int ok{0},fail{0};
   std::vector<ArtworkResult> downloaded;
-  runBusyTask("Downloading artwork",std::to_string(pending.size())+" games queued",[&]{
-    for(const auto &job:pending){
-      if(cancel.load(std::memory_order_acquire)) break;
+  std::atomic_size_t current{0};
+  int result=GRIDDB_OK;
+  const auto progress=[&]{
+    return std::to_string(current+1)+" / "+std::to_string(pending.size())+"  -  "+pending[current].title;
+  };
+  runBusyTask("Downloading artwork",{},[&]{
+    for(size_t index=0;index<pending.size()&&!cancel&&result!=GRIDDB_NO_KEY&&result!=GRIDDB_NO_NET;index++){
+      const CoverJob &job=pending[index];
+      current=index;
       ArtworkResult saved;saved.gameKey=job.gameKey;saved.id=job.id;
-      int result=GRIDDB_OK;
+      result=GRIDDB_OK;
       if(saved.id<=0){
         std::vector<GridDbGameResult> matches;
         result=griddb_search_games(key,job.title,matches,&cancel);
@@ -4946,7 +4963,7 @@ static void downloadAllCovers() {
       if(failed) fail.fetch_add(1,std::memory_order_relaxed);
       downloaded.emplace_back(std::move(saved));
     }
-  },&cancel);
+  },&cancel,progress);
   for(const auto &saved:downloaded) if(Game *game=findGameByKey(saved.gameKey)){
     storeSet(g_global,artworkKey(*game,"GameId").c_str(),std::to_string(saved.id).c_str());
     if(saved.background||saved.backgroundMissing)
@@ -4955,6 +4972,10 @@ static void downloadAllCovers() {
     if(saved.background) reloadBackground(*game);
   }
   storeSave(g_global,LAUNCHER_INI);
+  if(result==GRIDDB_NO_KEY||result==GRIDDB_NO_NET){
+    modalMessage(uiText("Artwork search failed").c_str(),{uiText(gridDbErrorText(result))});
+    return;
+  }
   char message[128]; snprintf(message,sizeof(message),tr("Artwork: %d updated, %d failed%s"),ok.load(),fail.load(),cancel.load()?tr(" (cancelled)"):"");
   toast(message);
 }
