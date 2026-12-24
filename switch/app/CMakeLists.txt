@@ -43,6 +43,9 @@ endif()
 set(YADOKARI_CORE_LINK_TARGETS PCSX2)
 if(TARGET PCSX2_LTO)
 	list(APPEND YADOKARI_CORE_LINK_TARGETS PCSX2_LTO)
+	# GCC's -flto=auto can miss cores: it finds one on an ARM PC
+	cmake_host_system_information(RESULT YADOKARI_LTO_JOBS QUERY NUMBER_OF_LOGICAL_CORES)
+	target_link_options(yadokari PRIVATE "-flto=${YADOKARI_LTO_JOBS}")
 endif()
 
 target_link_libraries(yadokari PRIVATE
