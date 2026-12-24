@@ -5,6 +5,7 @@
 #ifndef __SWITCH2__
 #include "forwarder.h"
 #include "forwarder_structs.h"
+#include "ui_image.h"
 
 #include <cstdio>
 #include <cstring>
@@ -20,7 +21,6 @@
 
 #include <switch.h>
 #include <SDL2/SDL.h>
-#include <SDL2/SDL_image.h>
 #include <turbojpeg.h>
 
 namespace {
@@ -699,31 +699,24 @@ bool readFile(const std::string &path, std::vector<u8> &out)
     return ok;
 }
 
-// The HOME Menu wants a 256x256 JPEG under 128 KiB.
-constexpr int kIconSize = 256;
+// The HOME Menu wants a JPEG under 128 KiB.
 constexpr size_t kIconMaxBytes = 0x20000;
 
 bool makeIcon(const std::string &path, std::vector<u8> &out)
 {
-    SDL_Surface *image = IMG_Load(path.c_str());
-    if (!image)
-        return false;
-    SDL_Surface *rgb = SDL_CreateRGBSurfaceWithFormat(0, kIconSize, kIconSize, 24, SDL_PIXELFORMAT_RGB24);
-    bool ok = rgb && SDL_FillRect(rgb, nullptr, 0) == 0 && SDL_BlitScaled(image, nullptr, rgb, nullptr) == 0;
-    SDL_FreeSurface(image);
-
-    tjhandle encoder = ok ? tjInitCompress() : nullptr;
+    SDL_Surface *icon = ui::HomeMenuIcon(path);
+    tjhandle encoder = icon ? tjInitCompress() : nullptr;
     unsigned char *jpeg = nullptr;
     unsigned long size = 0;
-    ok = encoder && tjCompress2(encoder, static_cast<const unsigned char *>(rgb->pixels), kIconSize, rgb->pitch,
-                                kIconSize, TJPF_RGB, &jpeg, &size, TJSAMP_420, 90, 0) == 0 &&
-         size > 0 && size < kIconMaxBytes;
+    const bool ok = encoder && tjCompress2(encoder, static_cast<const unsigned char *>(icon->pixels), icon->w, icon->pitch,
+                                           icon->h, TJPF_RGB, &jpeg, &size, TJSAMP_420, 90, 0) == 0 &&
+                    size > 0 && size < kIconMaxBytes;
     if (ok)
         out.assign(jpeg, jpeg + size);
     tjFree(jpeg);
     if (encoder)
         tjDestroy(encoder);
-    SDL_FreeSurface(rgb);
+    SDL_FreeSurface(icon);
     return ok;
 }
 
