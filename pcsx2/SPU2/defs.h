@@ -579,7 +579,6 @@ struct V_Core
 	// --------------------------------------------------------------------------------------
 
 	StereoOut32 DoReverb(StereoOut32 Input);
-	s32 RevbGetIndexer(s32 offset);
 
 	StereoOut32 ReadInput();
 	StereoOut32 ReadInput_HiFi();
@@ -653,6 +652,7 @@ extern int PlayMode;
 
 extern void SetIrqCall(int core);
 extern void SetIrqCallDMA(int core);
+extern void ClearIrqCallDMA(); // Forgets the interrupts that wait for the end of a DMA.
 extern void StartVoices(int core, u32 value);
 extern void StopVoices(int core, u32 value);
 extern void CalculateADSR(V_Voice& vc);

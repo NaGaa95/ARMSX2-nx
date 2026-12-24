@@ -10,9 +10,9 @@ extension SettingsStore {
     /// drag does not fire one apply per tick.
     func requestGraphicsApply() {
         guard visualSliderDragCount == 0 else {
-            // Remember that something graphics-shaped moved, so the release knows whether
-            // it has anything to apply. Every slider brackets now, including the audio and
-            // virtual pad ones that never touch GS.
+            // Remember that something moved, so the release knows whether it has anything
+            // to apply. Every slider brackets now, including the virtual pad ones that
+            // never touch the core.
             graphicsApplyDeferred = true
             return
         }
@@ -25,7 +25,7 @@ extension SettingsStore {
     func commit<T>(_ setting: Setting<T>, _ value: T) {
         guard !(setting.suppressible && suppressINIWrites) else { return }
         setting.codec.write(setting.section, setting.key, value)
-        if setting.appliesGraphics { requestGraphicsApplyGuarded() }
+        if setting.appliesLive { requestGraphicsApplyGuarded() }
     }
 
     /// Nothing should reach this while the INI is loading, but it checks anyway:
@@ -33,6 +33,13 @@ extension SettingsStore {
     func requestGraphicsApplyGuarded() {
         guard !suppressINIWrites else { return }
         requestGraphicsApply()
+    }
+
+    /// Frame skip and side-by-side VR live outside the core config, so a settings reload
+    /// never reaches them; the bridge reads them and hands them to the GS.
+    func applyPresentationOptions() {
+        guard !suppressINIWrites else { return }
+        ARMSX2Bridge.applyPresentationOptions()
     }
 
     /// Marks the start of a visual slider drag so per-tick value changes do not each
@@ -59,8 +66,8 @@ extension SettingsStore {
         finishVisualSliderEdits()
     }
 
-    /// Only reload if a graphics key actually moved while the bracket was up. Dragging an
-    /// audio or virtual pad slider raises the same count and has nothing to apply.
+    /// Only reload if a key that applies live moved while the bracket was up. Dragging a
+    /// virtual pad slider raises the same count and has nothing to apply.
     func finishVisualSliderEdits() {
         visualSliderWatchdog?.cancel()
         visualSliderWatchdog = nil

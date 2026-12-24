@@ -720,6 +720,7 @@ void AudioStream::EmptyBuffer()
 			m_soundtouch->setTempo(m_nominal_rate.load(std::memory_order_relaxed));
 	}
 
+	m_resample_pos = 0.0;
 	m_wpos.store(m_rpos.load(std::memory_order_acquire), std::memory_order_release);
 }
 
@@ -854,7 +855,7 @@ void AudioStream::WriteChunk(const SampleType* chunk)
 
 	if (!IsExpansionEnabled() && !IsStretchEnabled())
 	{
-		InternalWriteFrames(chunk, CHUNK_SIZE);
+		WriteAtNominalRate(chunk);
 		return;
 	}
 
@@ -941,8 +942,41 @@ void AudioStream::StretchWriteBlock(const float* block)
 	}
 	else
 	{
+		WriteAtNominalRate(block);
+	}
+}
+
+void AudioStream::WriteAtNominalRate(const SampleType* block)
+{
+	// The stretcher follows a nominal rate in tempo. Without it the rate is followed by resampling, in tempo
+	// and pitch both: a game running 1.5% fast plays 1.5% fast and 1.5% high rather than overrunning the ring.
+	const u32 channels = m_internal_channels;
+	// Within 5% (the panel lock moves it 1.5%, Sync to Host Refresh 5%): further out a chunk would make more
+	// frames than `out` holds.
+	const float rate = std::clamp(m_nominal_rate.load(std::memory_order_relaxed), 0.95f, 1.05f);
+	if (rate == 1.0f)
+	{
+		m_resample_pos = 0.0;
 		InternalWriteFrames(block, CHUNK_SIZE);
 	}
+	else
+	{
+		std::array<SampleType, (CHUNK_SIZE + 8) * MAX_OUTPUT_CHANNELS> out;
+		u32 frames = 0;
+		double pos = m_resample_pos;
+		for (; pos < CHUNK_SIZE - 1 && frames < CHUNK_SIZE + 8; pos += rate, frames++)
+		{
+			const int i = static_cast<int>(std::floor(pos));
+			const float f = static_cast<float>(pos - i);
+			const SampleType* a = i < 0 ? m_resample_last.data() : &block[i * channels];
+			const SampleType* b = &block[(i + 1) * channels];
+			for (u32 c = 0; c < channels; c++)
+				out[frames * channels + c] = a[c] + (b[c] - a[c]) * f;
+		}
+		m_resample_pos = pos - CHUNK_SIZE;
+		InternalWriteFrames(out.data(), frames);
+	}
+	std::memcpy(m_resample_last.data(), &block[(CHUNK_SIZE - 1) * channels], channels * sizeof(SampleType));
 }
 
 float AudioStream::AddAndGetAverageTempo(float val)
@@ -1080,19 +1114,19 @@ void AudioStream::StretchOverrun()
 void AudioStreamParameters::LoadSave(SettingsWrapper& wrap, const char* section)
 {
 	wrap.EnumEntry(section, "ExpansionMode", expansion_mode, &AudioStream::ParseExpansionMode, &AudioStream::GetExpansionModeName, DEFAULT_EXPANSION_MODE);
-	minimal_output_latency = wrap.EntryBitBool(section, "OutputLatencyMinimal", DEFAULT_OUTPUT_LATENCY_MINIMAL);
-	android_use_opensles = wrap.EntryBitBool(section, "AndroidOpenSLES", DEFAULT_ANDROID_USE_OPENSLES);
-	android_recording_compatible = wrap.EntryBitBool(section, "AndroidRecordingCompatible", DEFAULT_ANDROID_RECORDING_COMPATIBLE);
+	wrap.Entry(section, "OutputLatencyMinimal", minimal_output_latency, DEFAULT_OUTPUT_LATENCY_MINIMAL);
+	wrap.Entry(section, "AndroidOpenSLES", android_use_opensles, DEFAULT_ANDROID_USE_OPENSLES);
+	wrap.Entry(section, "AndroidRecordingCompatible", android_recording_compatible, DEFAULT_ANDROID_RECORDING_COMPATIBLE);
 	buffer_ms = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "BufferMS", buffer_ms, DEFAULT_BUFFER_MS), 0, std::numeric_limits<u16>::max()));
 	output_latency_ms = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "OutputLatencyMS", output_latency_ms, DEFAULT_OUTPUT_LATENCY_MS), 0, std::numeric_limits<u16>::max()));
 
-	stretch_sequence_length_ms = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "StretchSequenceLengthMS", DEFAULT_STRETCH_SEQUENCE_LENGTH), 0, std::numeric_limits<u16>::max()));
-	stretch_seekwindow_ms = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "StretchSeekWindowMS", DEFAULT_STRETCH_SEEKWINDOW), 0, std::numeric_limits<u16>::max()));
-	stretch_overlap_ms = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "StretchOverlapMS", DEFAULT_STRETCH_OVERLAP), 0, std::numeric_limits<u16>::max()));
-	stretch_use_quickseek = wrap.EntryBitBool(section, "StretchUseQuickSeek", DEFAULT_STRETCH_USE_QUICKSEEK);
-	stretch_use_aa_filter = wrap.EntryBitBool(section, "StretchUseAAFilter", DEFAULT_STRETCH_USE_AA_FILTER);
+	stretch_sequence_length_ms = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "StretchSequenceLengthMS", stretch_sequence_length_ms, DEFAULT_STRETCH_SEQUENCE_LENGTH), 0, std::numeric_limits<u16>::max()));
+	stretch_seekwindow_ms = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "StretchSeekWindowMS", stretch_seekwindow_ms, DEFAULT_STRETCH_SEEKWINDOW), 0, std::numeric_limits<u16>::max()));
+	stretch_overlap_ms = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "StretchOverlapMS", stretch_overlap_ms, DEFAULT_STRETCH_OVERLAP), 0, std::numeric_limits<u16>::max()));
+	wrap.Entry(section, "StretchUseQuickSeek", stretch_use_quickseek, DEFAULT_STRETCH_USE_QUICKSEEK);
+	wrap.Entry(section, "StretchUseAAFilter", stretch_use_aa_filter, DEFAULT_STRETCH_USE_AA_FILTER);
 
-	expand_block_size = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "ExpandBlockSize", DEFAULT_EXPAND_BLOCK_SIZE), 0, std::numeric_limits<u16>::max()));
+	expand_block_size = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "ExpandBlockSize", expand_block_size, DEFAULT_EXPAND_BLOCK_SIZE), 0, std::numeric_limits<u16>::max()));
 	wrap.Entry(section, "ExpandCircularWrap", expand_circular_wrap, DEFAULT_EXPAND_CIRCULAR_WRAP);
 	wrap.Entry(section, "ExpandShift", expand_shift, DEFAULT_EXPAND_SHIFT);
 	wrap.Entry(section, "ExpandDepth", expand_depth, DEFAULT_EXPAND_DEPTH);
@@ -1100,8 +1134,8 @@ void AudioStreamParameters::LoadSave(SettingsWrapper& wrap, const char* section)
 	wrap.Entry(section, "ExpandCenterImage", expand_center_image, DEFAULT_EXPAND_CENTER_IMAGE);
 	wrap.Entry(section, "ExpandFrontSeparation", expand_front_separation, DEFAULT_EXPAND_FRONT_SEPARATION);
 	wrap.Entry(section, "ExpandRearSeparation", expand_rear_separation, DEFAULT_EXPAND_REAR_SEPARATION);
-	expand_low_cutoff = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "ExpandLowCutoff", DEFAULT_EXPAND_LOW_CUTOFF), 0, std::numeric_limits<u8>::max()));
-	expand_high_cutoff = static_cast<u16>(std::clamp<int>(wrap.EntryBitfield(section, "ExpandHighCutoff", DEFAULT_EXPAND_HIGH_CUTOFF), 0, std::numeric_limits<u8>::max()));
+	expand_low_cutoff = static_cast<u8>(std::clamp<int>(wrap.EntryBitfield(section, "ExpandLowCutoff", expand_low_cutoff, DEFAULT_EXPAND_LOW_CUTOFF), 0, std::numeric_limits<u8>::max()));
+	expand_high_cutoff = static_cast<u8>(std::clamp<int>(wrap.EntryBitfield(section, "ExpandHighCutoff", expand_high_cutoff, DEFAULT_EXPAND_HIGH_CUTOFF), 0, std::numeric_limits<u8>::max()));
 
 	// Clamping of values.
 	if (wrap.IsLoading())
@@ -1110,7 +1144,7 @@ void AudioStreamParameters::LoadSave(SettingsWrapper& wrap, const char* section)
 		stretch_seekwindow_ms = std::clamp<u16>(stretch_seekwindow_ms, 10, 30);
 		stretch_overlap_ms = std::clamp<u16>(stretch_overlap_ms, 5, 15);
 
-		expand_block_size = std::clamp<u16>(std::has_single_bit(expand_block_size) ? expand_block_size : std::bit_ceil(expand_block_size), 128, 8192);
+		expand_block_size = std::bit_ceil(std::clamp<u16>(expand_block_size, 128, 8192));
 		expand_circular_wrap = std::clamp(expand_circular_wrap, 0.0f, 360.0f);
 		expand_shift = std::clamp(expand_shift, -1.0f, 1.0f);
 		expand_depth = std::clamp(expand_depth, 0.0f, 5.0f);

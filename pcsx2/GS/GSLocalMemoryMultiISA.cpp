@@ -98,7 +98,6 @@ void GSLocalMemoryFunctions::PopulateFunctions(GSLocalMemory& mem)
 	for (GSLocalMemory::psm_t& psm : mem.m_psm)
 	{
 		psm.wi = WriteImage<PSMCT32, 8, 8, 32>;
-		psm.ri = ReadImageX; // TODO
 		psm.rtx = ReadTexture32;
 		psm.rtxP = ReadTexture32;
 		psm.rtxb = ReadTextureBlock32;
@@ -464,7 +463,9 @@ void GSLocalMemoryFunctions::WriteImage(GSLocalMemory& mem, int& tx, int& ty, co
 	// get its left neighbour's nibble, the first from the byte before the source, and the last nibble would be dropped.
 	// WriteImageX walks the nibbles and keeps the cursor, so a transfer that arrives in pieces carries on from where
 	// the last piece stopped.
-	if (trbpp == 4 && ((TRXREG.RRW | TRXPOS.DSAX) & 0x1))
+	// In every format the paths below look up x in the 4096-entry row table, so a row that ends past it goes to
+	// WriteImageX too, which wraps x at 2048.
+	if ((trbpp == 4 && ((TRXREG.RRW | TRXPOS.DSAX) & 1)) || TRXPOS.DSAX + TRXREG.RRW > 4096)
 	{
 		WriteImageX(mem, tx, ty, src, len, BITBLTBUF, TRXPOS, TRXREG);
 		return;
@@ -792,11 +793,13 @@ static void readWriteHelper(int& tx, int& ty, int len, int xinc, int sx, int w, 
 
 	pxAssert(remX >= 0);
 
-	GSOffset::PAHelper pa = off.paMulti(tx, y);
+	// The GS takes x modulo 2048, and the 4096-entry row table holds two such turns. A row starts in the first and is
+	// taken in runs of at most 2048 pixels, so no run leaves the table.
+	GSOffset::PAHelper pa = off.paMulti(tx & 2047, y);
 
 	while (len > 0)
 	{
-		int stop = std::min(remX, len);
+		int stop = std::min(std::min(remX, len), 2048);
 		len -= stop;
 		remX -= stop;
 
@@ -840,7 +843,9 @@ static void writeNibbleStream(int& tx, int& ty, const u8* src, int len, int sx, 
 	pxAssert(remX >= 0);
 
 	int y = ty;
-	GSOffset::PAHelper pa = off.paMulti(tx, y);
+	// The 4096-entry row table repeats after 2048 columns. Reuse its first period
+	// for each full chunk and keep the absolute cursor for the next transfer.
+	GSOffset::PAHelper pa = off.paMulti(tx & 2047, y);
 	const u8* pb = src;
 	bool carry = false; // the high nibble of the last byte read is still to be stored
 	u32 carryNibble = 0;
@@ -854,7 +859,7 @@ static void writeNibbleStream(int& tx, int& ty, const u8* src, int len, int sx, 
 			pa = off.paMulti(sx, y);
 		}
 
-		const int stop = std::min(remX, remaining);
+		const int stop = std::min(std::min(remX, remaining), 2048);
 		remX -= stop;
 		remaining -= stop;
 
@@ -1083,29 +1088,27 @@ void GSLocalMemoryFunctions::ReadImageX(const GSLocalMemory& mem, int& tx, int& 
 			u32* vm = mem.vm32();
 			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
 
+			// x wraps at 2048, as in readWriteHelper.
 			while (len > 0)
 			{
 				for (; len > 0 && x < ex && (x & 7); len--, x++, pd++)
 				{
-					*pd = vm[pa.value(x)];
+					*pd = vm[pa.value(x & 2047)];
 				}
 
 				// aligned to a column
 
 				for (int ex8 = ex - 8; len >= 8 && x <= ex8; len -= 8, x += 8, pd += 8)
 				{
-					u32* ps = &vm[pa.value(x)];
+					u32* ps = &vm[pa.value(x & 2047)];
 
 					GSVector4i::store<false>(&pd[0], GSVector4i::load(ps + 0, ps + 4));
 					GSVector4i::store<false>(&pd[4], GSVector4i::load(ps + 8, ps + 12));
-
-					for (int i = 0; i < 8; i++)
-						pxAssert(pd[i] == vm[pa.value(x + i)]);
 				}
 
 				for (; len > 0 && x < ex; len--, x++, pd++)
 				{
-					*pd = vm[pa.value(x)];
+					*pd = vm[pa.value(x & 2047)];
 				}
 
 				if (x == ex)
@@ -1169,24 +1172,21 @@ void GSLocalMemoryFunctions::ReadImageX(const GSLocalMemory& mem, int& tx, int& 
 			break;
 
 		case PSMT4HL:
-			readWriteHelper(tx, ty, len * 2, 2, sx, w, GSOffset::fromKnownPSM(bp, bw, PSMT4HL), [&](GSOffset::PAHelper& pa, int x)
-			{
-				u32 c0 = vm32[pa.value(x)] >> 24 & 0x0f;
-				u32 c1 = vm32[pa.value(x + 1)] >> 20 & 0xf0;
-				*pb = (u8)(c0 | c1);
-				pb++;
-			});
-			break;
-
 		case PSMT4HH:
-			readWriteHelper(tx, ty, len * 2, 2, sx, w, GSOffset::fromKnownPSM(bp, bw, PSMT4HH), [&](GSOffset::PAHelper& pa, int x)
+		{
+			// The helper rounds each odd row up to a pair. Keep the existing in-range
+			// bytes and cursor, but never emit more than the caller allocated.
+			const int shift = BITBLTBUF.SPSM == PSMT4HL ? 24 : 28;
+			readWriteHelper(tx, ty, len * 2, 2, sx, w, off, [&](GSOffset::PAHelper& pa, int x)
 			{
-				u32 c0 = vm32[pa.value(x)] >> 28 & 0x0f;
-				u32 c1 = vm32[pa.value(x + 1)] >> 24 & 0xf0;
-				*pb = (u8)(c0 | c1);
-				pb++;
+				if (pb == dst + len)
+					return;
+				const u32 c0 = (vm32[pa.value(x)] >> shift) & 0x0f;
+				const u32 c1 = (vm32[pa.value(x + 1)] >> (shift - 4)) & 0xf0;
+				*pb++ = static_cast<u8>(c0 | c1);
 			});
 			break;
+		}
 	}
 }
 

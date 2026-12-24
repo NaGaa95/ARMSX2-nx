@@ -196,9 +196,16 @@ typedef void (^ARMSX2RetroAchievementsLeaderboardCompletion)(NSArray<NSDictionar
 + (void)setRuntimeEmulationSpeedPercent:(int)percent
     NS_SWIFT_NAME(setRuntimeEmulationSpeedPercent(_:));
 + (void)setPresentFPSCap:(float)fps NS_SWIFT_NAME(setPresentFPSCap(_:));
+// Frame skip and side-by-side VR, read from the settings and applied to the GS.
++ (void)applyPresentationOptions;
+// True once the game's own program runs, after the BIOS intro.
++ (BOOL)isGameExecutableRunning;
+// True once a save state has loaded since the game booted, the automatic one included.
++ (BOOL)saveStateLoadedSinceBoot;
 
 // VM lifecycle for menu flow
 + (BOOL)isVMRunning;
++ (BOOL)isVMPaused;
 + (BOOL)hasBIOS;
 + (void)requestVMBoot;
 + (void)requestVMBootLoadingLastSaveState:(BOOL)loadLastSaveState NS_SWIFT_NAME(requestVMBoot(loadLastSaveState:));
@@ -459,9 +466,34 @@ extern NSString *_Nonnull const ARMSX2ChdErrorDomain;
 + (void)setRetroAchievementsOverlays:(BOOL)enabled;
 // key is the [Achievements] ini key: LBOverlays, SoundEffects, BonusSets, EncoreMode, SpectatorMode or UnofficialTestMode.
 + (void)setRetroAchievementsSetting:(nonnull NSString *)key enabled:(BOOL)enabled NS_SWIFT_NAME(setRetroAchievementsSetting(_:enabled:));
+// NotificationsDuration or LeaderboardsDuration, in seconds; the core clamps it to 3...30.
++ (void)setRetroAchievementsDuration:(nonnull NSString *)key seconds:(int)seconds NS_SWIFT_NAME(setRetroAchievementsDuration(_:seconds:));
 + (void)loginRetroAchievementsWithUsername:(nonnull NSString *)username password:(nonnull NSString *)password completion:(nullable ARMSX2RetroAchievementsCompletion)completion NS_SWIFT_NAME(loginRetroAchievements(username:password:completion:));
 + (void)logoutRetroAchievements;
 
+@end
+
+@interface ARMSX2Bridge (GSCapture)
+/// Queues a quiet GS dump to `<base>.gs.zip`; blocks, and opens only while the game runs. NO if a dump is open.
++ (BOOL)queueGSCaptureToBase:(nonnull NSString *)base frames:(NSInteger)frames NS_SWIFT_NAME(queueGSCapture(toBase:frames:));
+/// {phase, vsyncsToOpen, vsyncsToRecorded}; phase 0 idle, 1 queued, 2 recording, 3 packing, 4 done. Any thread.
++ (nonnull NSArray<NSNumber *> *)gsCaptureStatus;
+/// Ends a capture; `discard` closes an open dump at once instead of at its next frame.
++ (void)stopGSCaptureDiscarding:(BOOL)discard NS_SWIFT_NAME(stopGSCapture(discarding:));
+/// While YES every port reads a neutral pad, from the next frame.
++ (void)setGSCapturePadNeutral:(BOOL)neutral NS_SWIFT_NAME(setGSCapturePadNeutral(_:));
+/// Mutes the game while YES, then restores the earlier mute.
++ (void)setGSCaptureAudioMuted:(BOOL)muted NS_SWIFT_NAME(setGSCaptureAudioMuted(_:));
+/// Unpacks a capture's .gs.zip into `folder` with the driver report scrubbed; nil on failure.
++ (nullable NSArray<NSString *> *)unpackGSCapture:(nonnull NSString *)zipPath into:(nonnull NSString *)folder NS_SWIFT_NAME(unpackGSCapture(_:into:));
+/// Saves a report state to `path`: 0 saved, 1 memory card busy, 2 failed. Blocks.
++ (NSInteger)saveReportStateToPath:(nonnull NSString *)path NS_SWIFT_NAME(saveReportState(toPath:));
+/// Loads a report state. NO in hardcore, for a busy memory card or another game. Blocks.
++ (BOOL)loadReportStateFromPath:(nonnull NSString *)path NS_SWIFT_NAME(loadReportState(fromPath:));
+/// The frame of the game's last memory card write; it changes whenever the game writes a card.
++ (uint32_t)memoryCardLastWriteFrame;
+/// Short hash of the commit the app was built from.
++ (nonnull NSString *)appCommit;
 @end
 
 @interface ARMSX2Bridge (Diagnostics)

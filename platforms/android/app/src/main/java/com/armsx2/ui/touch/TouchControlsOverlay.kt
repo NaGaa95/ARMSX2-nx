@@ -107,8 +107,7 @@ fun TouchControlsOverlay() {
     // known). Placed before the early-returns below so it fires regardless of
     // overlay visibility; keyed on the serial so it only re-applies on a change.
     // Prefer the launch-time serial (MainActivityRuntime.currentGame is set in launchGame BEFORE
-    // the VM starts) so the per-game profile applies from the first frame, not only
-    // after the pause overlay opens (which is what populated InGameOverlay.currentSerial).
+    // the VM starts) so the per-game profile applies from the first frame.
     // Re-key on eState so it re-applies on the STOPPED->RUNNING transition.
     val gameSerial = MainActivityRuntime.currentGame.value?.serial?.takeIf { it.isNotEmpty() }
         ?: InGameOverlay.currentSerial.value
@@ -829,9 +828,7 @@ private fun PressureButtonWidget(cfg: TouchButtonCfg, edit: Boolean, inputEnable
                         val ev = awaitPointerEvent()
                         val change = ev.changes.firstOrNull() ?: continue
                         if (!change.pressed) continue
-                        TouchControls.pressureModifierHeld.value = true
-                        // Soften buttons already held (MGS2: hold Square, then ease off).
-                        TouchControls.reapplyPressureToHeldButtons()
+                        TouchControls.outputs.modifier("touchHalf", true)
                         // Held = in use, for the auto-hide timer (see TouchControls.activeHolds).
                         TouchControls.beginTouchHold()
                         try {
@@ -845,8 +842,7 @@ private fun PressureButtonWidget(cfg: TouchButtonCfg, edit: Boolean, inputEnable
                             // pause menu): otherwise every press after it stayed soft until P was
                             // pressed again.
                             TouchControls.endTouchHold()
-                            TouchControls.pressureModifierHeld.value = false
-                            TouchControls.reapplyPressureToHeldButtons()
+                            TouchControls.outputs.modifier("touchHalf", false)
                         }
                     }
                 }
@@ -1016,10 +1012,11 @@ private fun UnifiedTouchLayer(
                 fun glidePress(id: TouchButtonId, down: Boolean) {
                     when (id.kind) {
                         TouchButtonId.Kind.MACRO ->
-                            TouchControls.fireMacro(id, "glide", down) { code, p -> sendDigital(code, p) }
+                            TouchControls.fireMacro(id, "glide", down) { code, pressed, owner, range ->
+                                sendDigital(code, pressed, owner, range)
+                            }
                         TouchButtonId.Kind.PRESSURE -> {
-                            TouchControls.pressureModifierHeld.value = down
-                            TouchControls.reapplyPressureToHeldButtons()
+                            TouchControls.outputs.modifier("touchHalf", down)
                         }
                         else -> {
                             val turbo = turboById[id] ?: 0
@@ -1374,8 +1371,8 @@ private fun Modifier.macroPressGestures(macroId: TouchButtonId) =
                 // Through fireMacro rather than pressing the buttons here, so the
                 // on-screen macro honours its Frequency (turbo) exactly like a physical
                 // trigger does — one implementation, two call sites.
-                TouchControls.fireMacro(macroId, "touch", true) { code, pressed ->
-                    sendDigital(code, pressed)
+                TouchControls.fireMacro(macroId, "touch", true) { code, pressed, owner, range ->
+                    sendDigital(code, pressed, owner, range)
                 }
                 // Held = in use, for the auto-hide timer (see TouchControls.activeHolds).
                 TouchControls.beginTouchHold()
@@ -1388,8 +1385,8 @@ private fun Modifier.macroPressGestures(macroId: TouchButtonId) =
                 } finally {
                     // Also when the widget goes away mid-press, or the macro's buttons stay held.
                     TouchControls.endTouchHold()
-                    TouchControls.fireMacro(macroId, "touch", false) { code, pressed ->
-                        sendDigital(code, pressed)
+                    TouchControls.fireMacro(macroId, "touch", false) { code, pressed, owner, range ->
+                        sendDigital(code, pressed, owner, range)
                     }
                 }
             }
@@ -1876,7 +1873,7 @@ private fun StickWidget(cfg: TouchButtonCfg, edit: Boolean) {
                     if (extraHeld.value) {
                         extraHeld.value = false
                         if (TouchControls.noteAnalogExtraHold(false)) {
-                            sendDigital(TouchControls.analogExtraKeycode.intValue, false)
+                            sendDigital(TouchControls.analogExtraKeycode.intValue, false, "stickExtra", null)
                         }
                     }
                     TouchControls.endTouchHold()
@@ -1982,7 +1979,7 @@ private fun StickWidget(cfg: TouchButtonCfg, edit: Boolean) {
                             if (inZone != extraHeld.value) {
                                 extraHeld.value = inZone
                                 if (TouchControls.noteAnalogExtraHold(inZone)) {
-                                    sendDigital(TouchControls.analogExtraKeycode.intValue, inZone)
+                                    sendDigital(TouchControls.analogExtraKeycode.intValue, inZone, "stickExtra", null)
                                 }
                             }
                         }
@@ -2081,7 +2078,7 @@ private fun AnalogExtraWidget(cfg: TouchButtonCfg, edit: Boolean) {
                         val ev = awaitPointerEvent()
                         val change = ev.changes.firstOrNull { it.pressed } ?: continue
                         if (TouchControls.noteAnalogExtraHold(true)) {
-                            sendDigital(TouchControls.analogExtraKeycode.intValue, true)
+                            sendDigital(TouchControls.analogExtraKeycode.intValue, true, "stickExtra", null)
                         }
                         // Held = in use, for the auto-hide timer (see TouchControls.activeHolds).
                         TouchControls.beginTouchHold()
@@ -2095,7 +2092,7 @@ private fun AnalogExtraWidget(cfg: TouchButtonCfg, edit: Boolean) {
                             // Also when the widget goes away mid-press, or the button stays held.
                             TouchControls.endTouchHold()
                             if (TouchControls.noteAnalogExtraHold(false)) {
-                                sendDigital(TouchControls.analogExtraKeycode.intValue, false)
+                                sendDigital(TouchControls.analogExtraKeycode.intValue, false, "stickExtra", null)
                             }
                         }
                     }
@@ -2151,9 +2148,13 @@ private const val STICK_TAP_HOLD_MS = 90L
 private fun clickStick(scope: kotlinx.coroutines.CoroutineScope, left: Boolean) {
     val code = if (left) android.view.KeyEvent.KEYCODE_BUTTON_THUMBL else android.view.KeyEvent.KEYCODE_BUTTON_THUMBR
     scope.launch {
-        sendDigital(code, true)
-        delay(STICK_TAP_HOLD_MS)
-        sendDigital(code, false)
+        val owner = "stickTap:${System.identityHashCode(this)}"
+        try {
+            sendDigital(code, true, owner, null)
+            delay(STICK_TAP_HOLD_MS)
+        } finally {
+            sendDigital(code, false, owner, null)
+        }
     }
 }
 
@@ -2205,7 +2206,7 @@ private fun releaseStick(codes: StickCodes, last: StickEmit) {
 private fun sendStickAxis(code: Int, value: Int) {
     val sink = remotePlayPadSink
     if (sink != null) sink(code, value, value > 0)
-    else NativeApp.setPadButtonForPort(TouchControls.playerPort, code, value, value > 0)
+    else TouchControls.outputs.set("touchStick", TouchControls.playerPort, code, value > 0, value)
 }
 
 /* -------------------------------------------------------------------- */
@@ -2385,7 +2386,9 @@ private class HalfStickInputNode(private var params: HalfStickParams) : Modifier
 /*  Gesture helpers                                                      */
 /* -------------------------------------------------------------------- */
 
-private fun sendDigital(keycode: Int, pressed: Boolean) {
+private fun sendDigital(keycode: Int, pressed: Boolean) = sendDigital(keycode, pressed, "touch", null)
+
+private fun sendDigital(keycode: Int, pressed: Boolean, owner: String, range: Int?) {
     remotePlayPadSink?.let { sink ->
         // Remote play: a full press to player 2 (the stream carries no pressure), and none of the
         // local pressure bookkeeping, which belongs to a game on this device.
@@ -2393,17 +2396,7 @@ private fun sendDigital(keycode: Int, pressed: Boolean) {
         if (pressed && TouchControls.touchHaptics.value) NativeApp.touchHaptic()
         return
     }
-    // Pressure modifier: send a soft (~50%) range for pressure-capable buttons
-    // while the modifier is held; 0 (full press) otherwise. native-lib.cpp's
-    // setPadButton turns the range into a 0..1 pressure value.
-    val range = if (pressed) TouchControls.pressureRangeFor(keycode) else 0
-    // The player the touch controls play as: Player 1, unless Controls > On-Screen Controls puts
-    // them on Player 2 (one person on a controller, one on the screen). Fixed for the session.
-    val port = TouchControls.playerPort
-    // Track the held state so the modifier can be applied LIVE to a button already down
-    // (MGS2: hold Square to aim, then ease off to cancel the shot).
-    TouchControls.notePressureKeyState(port, keycode, pressed)
-    NativeApp.setPadButtonForPort(port, keycode, range, pressed)
+    TouchControls.outputs.set(owner, TouchControls.playerPort, keycode, pressed, range)
     // Touch haptics (#247): a short vibration tick when a button goes DOWN. Press-only
     // (release stays silent); gated by the Touch Haptics setting (default on).
     if (pressed && TouchControls.touchHaptics.value) NativeApp.touchHaptic()
@@ -2644,6 +2637,19 @@ private fun EditAdornment(id: TouchButtonId? = null) {
 
 @Composable
 private fun EditToolbar(modifier: Modifier = Modifier) {
+    val resetRequested = remember { mutableStateOf(false) }
+    if (resetRequested.value) {
+        val running = MainActivityRuntime.eState.value == EmuState.RUNNING || MainActivityRuntime.eState.value == EmuState.PAUSED
+        val scope = str(if (running) "touch.editor.scopeGame" else "touch.editor.scopeGlobal")
+        com.armsx2.ui.common.ConfirmOverlay(
+            title = str("action.reset"),
+            message = str("controls.resetTouchConfirm").format(scope),
+            onConfirm = { resetRequested.value = false; TouchControls.resetActiveToDefault() },
+            onDismiss = { resetRequested.value = false },
+            destructive = true,
+            idPrefix = "touch-layout-reset",
+        )
+    }
     Column(
         modifier = modifier
             // The grip row fills the width, so without a cap the panel was always as wide as the
@@ -2758,14 +2764,7 @@ private fun EditToolbar(modifier: Modifier = Modifier) {
                 TouchControls.discardEdits()
                 TouchControls.exitEditMode()
             }
-            ToolbarChip(str("action.reset")) {
-                TouchControls.resetActiveToDefault()
-                // Only clear a per-game key when a VM is actually running. From
-                // the library this is a Global Default edit; resolving a serial
-                // off the (possibly stale) MainActivityRuntime.currentGame would wrongly delete
-                // the last-played game's per-serial layout.
-                TouchControls.clearGameLayoutIfRunning()
-            }
+            ToolbarChip(str("action.reset")) { resetRequested.value = true }
             ToolbarChip(str("touch.editor.profiles")) { TouchControls.profileDialogOpen.value = true }
             ToolbarChip(if (TouchControls.faceMultiTouch.value) str("touch.editor.multiTouchOn") else str("touch.editor.multiTouchOff")) {
                 TouchControls.setFaceMultiTouch(!TouchControls.faceMultiTouch.value)
@@ -2794,17 +2793,21 @@ private fun EditToolbar(modifier: Modifier = Modifier) {
             ToolbarChip(if (TouchControls.stickTapClick.value) str("touch.editor.stickTapOn") else str("touch.editor.stickTapOff")) {
                 TouchControls.setStickTapClick(!TouchControls.stickTapClick.value)
             }
-            ToolbarChip(if (TouchControls.fullHalfSticks.value) str("touch.editor.fullHalfSticksOn") else str("touch.editor.fullHalfSticksOff")) {
-                TouchControls.setFullHalfSticks(!TouchControls.fullHalfSticks.value)
+            val halfMode = when {
+                !TouchControls.fullHalfSticks.value -> 0
+                TouchControls.fullHalfKeepLeftStick.value -> 1
+                else -> 2
             }
-            // Only meaningful with half-screen sticks on: keep the normal left stick on screen and
-            // make only the right half a stick.
-            if (TouchControls.fullHalfSticks.value) {
-                ToolbarChip(
-                    if (TouchControls.fullHalfKeepLeftStick.value) str("touch.editor.keepLeftStickOn")
-                    else str("touch.editor.keepLeftStickOff"),
-                ) {
-                    TouchControls.setFullHalfKeepLeftStick(!TouchControls.fullHalfKeepLeftStick.value)
+            val halfLabel = when (halfMode) {
+                0 -> str("controls.halfSticksOff")
+                1 -> str("controls.halfSticksRight")
+                else -> str("controls.halfSticksBoth")
+            }
+            ToolbarChip(halfLabel) {
+                when (halfMode) {
+                    0 -> { TouchControls.setFullHalfKeepLeftStick(true); TouchControls.setFullHalfSticks(true) }
+                    1 -> TouchControls.setFullHalfKeepLeftStick(false)
+                    else -> TouchControls.setFullHalfSticks(false)
                 }
             }
             // Snap-to-grid: aligns dragged widgets to a square grid so buttons line up cleanly.
@@ -3042,7 +3045,32 @@ private fun PanelSizeButton(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun ProfilePicker(onDismiss: () -> Unit) {
+    // Shows a file put into the folder while the app runs.
+    LaunchedEffect(Unit) { TouchControls.takeInFolder() }
+    val deleteRequested = remember { mutableStateOf<String?>(null) }
+    deleteRequested.value?.let { name ->
+        com.armsx2.ui.common.ConfirmOverlay(
+            title = str("action.delete"),
+            message = str("controls.deleteProfileConfirm").format(name),
+            onConfirm = { deleteRequested.value = null; TouchControls.deleteProfile(name) },
+            onDismiss = { deleteRequested.value = null },
+            destructive = true,
+            idPrefix = "touch-profile-delete",
+        )
+    }
     var newName by remember { mutableStateOf("") }
+    val replaceRequested = remember { mutableStateOf<String?>(null) }
+    fun save(name: String) {
+        TouchControls.saveAsNewProfile(name)
+        newName = ""
+    }
+    replaceRequested.value?.let { name ->
+        com.armsx2.ui.common.ReplaceProfileOverlay(
+            name, "touch-profile-replace",
+            onConfirm = { replaceRequested.value = null; save(name) },
+            onDismiss = { replaceRequested.value = null },
+        )
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -3109,7 +3137,7 @@ private fun ProfilePicker(onDismiss: () -> Unit) {
                             color = Color(0xFFFF6B6B),
                             fontSize = 11.sp,
                             modifier = Modifier
-                                .clickable { TouchControls.deleteProfile(p.name) }
+                                .clickable { deleteRequested.value = p.name }
                                 .padding(horizontal = 6.dp),
                         )
                     }
@@ -3140,8 +3168,8 @@ private fun ProfilePicker(onDismiss: () -> Unit) {
                         .clip(RoundedCornerShape(6.dp))
                         .background(Colors.pasx2_blue)
                         .clickable(enabled = newName.isNotBlank()) {
-                            TouchControls.saveAsNewProfile(newName)
-                            newName = ""
+                            if (TouchControls.isProfileNameTaken(newName)) replaceRequested.value = newName.trim()
+                            else save(newName)
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {

@@ -7,11 +7,13 @@
 #include "common/Console.h"
 #include "common/FileSystem.h"
 #include "common/Error.h"
+#include "common/ProgressCallback.h"
 #include "common/StringUtil.h"
 
 #include "fmt/format.h"
 #include "lz4.h"
 
+#include <algorithm>
 #include <zlib.h>
 
 // Implementation of CSO compressed ISO reading, based on:
@@ -29,6 +31,13 @@ struct CsoHeader
 
 static const u32 CSO_READ_BUFFER_SIZE = 256 * 1024;
 
+// 64 MB is the longest frame that is opened, and the longest gap that the alignment of the index may leave between two
+// frames. The buffer for reading a frame has room for both.
+static constexpr u32 CSO_MAX_FRAME_SHIFT = 26;
+
+// A sector number on a DVD has 24 bits.
+static constexpr u64 CSO_MAX_TOTAL_BYTES = (1 << 24) * u64{2048};
+
 CsoFileReader::CsoFileReader() = default;
 
 CsoFileReader::~CsoFileReader()
@@ -36,7 +45,7 @@ CsoFileReader::~CsoFileReader()
 	pxAssert(!m_src);
 }
 
-bool CsoFileReader::ValidateHeader(const CsoHeader& hdr, Error* error)
+bool CsoFileReader::ValidateHeader(const CsoHeader& hdr, s64 file_size, Error* error)
 {
 	if ((hdr.magic[0] != 'C' && hdr.magic[0] != 'Z') || hdr.magic[1] != 'I' || hdr.magic[2] != 'S' || hdr.magic[3] != 'O')
 	{
@@ -57,6 +66,19 @@ bool CsoFileReader::ValidateHeader(const CsoHeader& hdr, Error* error)
 	if (hdr.frame_size < 2048)
 	{
 		Error::SetString(error, "CSO frame size must be at least one sector.");
+		return false;
+	}
+	if (hdr.frame_size > (1u << CSO_MAX_FRAME_SHIFT) || hdr.align > CSO_MAX_FRAME_SHIFT)
+	{
+		Error::SetString(error, "The frame size or the alignment in the CSO header is too large.");
+		return false;
+	}
+
+	// The index has an entry for every frame and one for the end of the last.
+	const u64 num_frames = hdr.total_bytes / hdr.frame_size + (hdr.total_bytes % hdr.frame_size != 0);
+	if (hdr.total_bytes > CSO_MAX_TOTAL_BYTES || file_size < static_cast<s64>(sizeof(hdr) + (num_frames + 1) * sizeof(u32)))
+	{
+		Error::SetString(error, "The image size in the CSO header does not fit the file.");
 		return false;
 	}
 
@@ -90,18 +112,14 @@ bool CsoFileReader::Precache2(ProgressCallback* progress, Error* error)
 		return false;
 
 	const s64 size = FileSystem::FSize64(m_src);
-	if (size < 0 || !CheckAvailableMemoryForPrecaching(static_cast<u64>(size), error))
+	if (size < 0 || !CDVDPrecache::CheckSize(static_cast<u64>(size), error))
 		return false;
 
-	m_file_cache_size = static_cast<size_t>(size);
-	m_file_cache = std::make_unique_for_overwrite<u8[]>(m_file_cache_size);
-	if (FileSystem::FSeek64(m_src, 0, SEEK_SET) != 0 ||
-		FileSystem::ReadFileWithProgress(
-			m_src, m_file_cache.get(), m_file_cache_size, progress, error) != m_file_cache_size)
-	{
-		m_file_cache.reset();
+	progress->SetProgressRange(100);
+	m_file_cache = CDVDPrecache::ReadFile(m_src, static_cast<u64>(size), progress, 0, static_cast<u64>(size), error);
+	if (!m_file_cache)
 		return false;
-	}
+	m_file_cache_size = static_cast<size_t>(size);
 
 	m_readBuffer.reset();
 	std::fclose(m_src);
@@ -119,7 +137,7 @@ bool CsoFileReader::ReadFileHeader(Error* error)
 		return false;
 	}
 
-	if (!ValidateHeader(hdr, error))
+	if (!ValidateHeader(hdr, FileSystem::FSize64(m_src) - m_dataoffset, error))
 		return false;
 
 	m_frameSize = hdr.frame_size;
@@ -145,15 +163,10 @@ bool CsoFileReader::InitializeBuffers(Error* error)
 	// Round up, since part of a frame requires a full frame.
 	u32 numFrames = (u32)((m_totalSize + m_frameSize - 1) / m_frameSize);
 
+	// A frame that does not get smaller grows by no more than this with either codec.
 	// We might read a bit of alignment too, so be prepared.
-	if (m_frameSize + (1 << m_indexShift) < CSO_READ_BUFFER_SIZE)
-	{
-		m_readBuffer = std::make_unique<u8[]>(CSO_READ_BUFFER_SIZE);
-	}
-	else
-	{
-		m_readBuffer = std::make_unique<u8[]>(m_frameSize + (1 << m_indexShift));
-	}
+	m_readBufferSize = std::max<u32>(LZ4_COMPRESSBOUND(m_frameSize) + (1 << m_indexShift), CSO_READ_BUFFER_SIZE);
+	m_readBuffer = std::make_unique<u8[]>(m_readBufferSize);
 
 	const u32 indexSize = numFrames + 1;
 	m_index = std::make_unique<u32[]>(indexSize);
@@ -199,6 +212,11 @@ u32 CsoFileReader::GetBlockCount() const
 	return static_cast<u32>((m_totalSize - m_dataoffset) / m_blocksize);
 }
 
+u32 CsoFileReader::GetFrameLength(u64 frame) const
+{
+	return static_cast<u32>(std::min<u64>(m_totalSize - (frame << m_frameShift), m_frameSize));
+}
+
 ThreadedFileReader::Chunk CsoFileReader::ChunkForOffset(u64 offset)
 {
 	Chunk chunk = {0};
@@ -209,7 +227,7 @@ ThreadedFileReader::Chunk CsoFileReader::ChunkForOffset(u64 offset)
 	else
 	{
 		chunk.chunkID = offset >> m_frameShift;
-		chunk.length = m_frameSize;
+		chunk.length = GetFrameLength(chunk.chunkID);
 		chunk.offset = chunk.chunkID << m_frameShift;
 	}
 	return chunk;
@@ -221,6 +239,7 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
 		return -1;
 
 	const u32 frame = chunkID;
+	const u32 frameLength = GetFrameLength(frame);
 
 	// Grab the index data for the frame we're about to read.
 	const bool compressed = (m_index[frame + 0] & 0x80000000) == 0;
@@ -229,7 +248,8 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
 
 	// Calculate where the compressed payload is (if compressed.)
 	const u64 frameRawPos = (u64)index0 << m_indexShift;
-	const u64 frameRawSize = (u64)(index1 - index0) << m_indexShift;
+	// A damaged index can give any length. No frame needs more than the buffer holds.
+	const u64 frameRawSize = std::min<u64>((u64)(index1 - index0) << m_indexShift, m_readBufferSize);
 
 	if (!compressed)
 	{
@@ -238,7 +258,7 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
 			if (frameRawPos >= m_file_cache_size)
 				return 0;
 
-			const size_t read_count = std::min<size_t>(m_file_cache_size - frameRawPos, frameRawSize);
+			const size_t read_count = std::min<size_t>(m_file_cache_size - frameRawPos, frameLength);
 			std::memcpy(dst, &m_file_cache[frameRawPos], read_count);
 			return static_cast<int>(read_count);
 		}
@@ -246,10 +266,11 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
 		// Just read directly, easy.
 		if (FileSystem::FSeek64(m_src, frameRawPos, SEEK_SET) != 0)
 		{
-			Console.Error("Unable to seek to uncompressed CSO data.");
+			if (IsNewFailure(chunkID))
+				Console.Error("Unable to seek to uncompressed CSO data.");
 			return 0;
 		}
-		return fread(dst, 1, m_frameSize, m_src);
+		return fread(dst, 1, frameLength, m_src);
 	}
 	else
 	{
@@ -269,7 +290,8 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
 		{
 			if (FileSystem::FSeek64(m_src, frameRawPos, SEEK_SET) != 0)
 			{
-				Console.Error("Unable to seek to compressed CSO data.");
+				if (IsNewFailure(chunkID))
+					Console.Error("Unable to seek to compressed CSO data.");
 				return 0;
 			}
 			readBuffer = m_readBuffer.get();
@@ -281,30 +303,32 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
 		if (m_uselz4)
 		{
 			const int src_size = static_cast<int>(readRawBytes);
-			const int dst_size = static_cast<int>(m_frameSize);
+			const int dst_size = static_cast<int>(frameLength);
 			const char* src_buf = reinterpret_cast<const char*>(readBuffer);
 			char* dst_buf = static_cast<char*>(dst);
 			
 			const int res = LZ4_decompress_safe_partial(src_buf, dst_buf, src_size, dst_size, dst_size);
-			success = (res > 0);
+			success = (res == dst_size);
 		}
 		else
 		{
 			m_z_stream.next_in = readBuffer;
 			m_z_stream.avail_in = readRawBytes;
 			m_z_stream.next_out = static_cast<Bytef*>(dst);
-			m_z_stream.avail_out = m_frameSize;
+			m_z_stream.avail_out = frameLength;
 
+			// A last frame that was filled up to a whole one has more to give when the image ends: Z_BUF_ERROR.
 			const int status = inflate(&m_z_stream, Z_FINISH);
-			success = (status == Z_STREAM_END && m_z_stream.total_out == m_frameSize);
+			success = (status == Z_STREAM_END || (status == Z_BUF_ERROR && frameLength < m_frameSize)) &&
+					  m_z_stream.total_out == frameLength;
 		}
 
-		if (!success)
+		if (!success && IsNewFailure(chunkID))
 			Console.Error(fmt::format("Unable to decompress CSO frame using {}", (m_uselz4)? "lz4":"zlib"));
 		
 		if (!m_uselz4)
 			inflateReset(&m_z_stream);
 
-		return success ? m_frameSize : 0;
+		return success ? frameLength : 0;
 	}
 }

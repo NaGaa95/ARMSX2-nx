@@ -19,7 +19,7 @@ public:
 	// We don't actually need +1 semaphores, or, more than one really.
 	// But, the validation layer gets cranky if we don't fence wait before the next image acquire.
 	// So, add an additional semaphore to ensure that we're never acquiring before fence waiting.
-	static constexpr u32 NUM_SEMAPHORES = 4; // Should be command buffers + 1
+	static constexpr u32 NUM_SEMAPHORES = 7; // Should be command buffers + 1
 
 	~VKSwapChain();
 
@@ -91,7 +91,6 @@ public:
 	/// back rather than whatever m_current_image happens to be.
 	__fi VkImage GetImage(u32 index) const { return m_images[index]->GetImage(); }
 	__fi GSTextureVK* GetTexture(u32 index) { return m_images[index].get(); }
-	__fi VkSemaphore GetImageAvailableSemaphore() const { return m_available_semaphores[m_current_semaphore]; }
 	__fi const VkSemaphore* GetImageAvailableSemaphorePtr() const { return &m_available_semaphores[m_current_semaphore]; }
 	__fi VkSemaphore GetRenderingFinishedSemaphore() const { return m_rendering_finished_semaphores[m_current_image]; }
 	__fi const VkSemaphore* GetRenderingFinishedSemaphorePtr() const
@@ -113,6 +112,7 @@ public:
 	/// gave all it will, and rebuilding it again would not help.
 	__fi bool IsSizedForFrameGeneration() const { return m_sized_for_frame_generation; }
 
+	void MarkSurfaceLost() { m_image_acquire_result = VK_ERROR_SURFACE_LOST_KHR; }
 	VkResult AcquireNextImage();
 	void ReleaseCurrentImage();
 	void ResetImageAcquireResult();

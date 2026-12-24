@@ -5,7 +5,6 @@
 
 #include "common/Pcsx2Defs.h"
 
-#include <ctime>
 #include <string>
 
 class GSPerfMon
@@ -86,12 +85,15 @@ public:
 	};
 
 protected:
+	/// Everything counted since Reset(). Update() leaves them alone, so the difference of two readings is what
+	/// happened between them, whenever they were taken.
 	double m_counters[CounterLast] = {};
+	/// m_counters at the last Update(), where the frames the next averages cover begin.
+	double m_window_start[CounterLast] = {};
+	/// Averages per drawn frame, as of the last Update().
 	double m_stats[CounterLast] = {};
 	int m_frame = 0;
-	clock_t m_lastframe = 0;
 	int m_count = 0;
-	int m_disp_fb_sprite_blits = 0;
 	/// Every primitive since the start, never reset: what the thread placement sampler reads as the game's GS load.
 	/// Written by the one thread that draws, read with a relaxed load from another.
 	u64 m_prims_total = 0;
@@ -120,14 +122,6 @@ public:
 	double GetCounter(counter_t c) { return m_counters[c]; }
 	double Get(counter_t c) { return m_stats[c]; }
 	void Update();
-
-	__fi void AddDisplayFramebufferSpriteBlit() { m_disp_fb_sprite_blits++; }
-	__fi int GetDisplayFramebufferSpriteBlits()
-	{
-		const int blits = m_disp_fb_sprite_blits;
-		m_disp_fb_sprite_blits = 0;
-		return blits;
-	}
 
 	GSPerfMon operator-(const GSPerfMon& other);
 

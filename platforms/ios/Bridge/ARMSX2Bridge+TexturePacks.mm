@@ -51,12 +51,7 @@
 + (void)reloadTextureReplacements {
     if (!MTGS::IsOpen())
         return;
-    Host::RunOnGSThread([]() {
-        if (!g_gs_renderer)
-            return;
-        GSTextureReplacements::ReloadReplacementMap();
-        g_gs_renderer->PurgeTextureCache(true, false, true);
-    });
+    Host::RunOnGSThread(&GSTextureReplacements::ReloadPack);
 }
 
 static NSString* ARMSX2FailTexturePack(NSError** error, NSString* message)
@@ -284,6 +279,13 @@ static NSString* ARMSX2UnpackTextureTarZstd(NSURL* archiveURL, NSURL* staging, u
     [manager removeItemAtURL:staging error:nil];
     if (!moved)
         return ARMSX2FailTexturePack(error, [NSString stringWithFormat:@"Could not install %@: %@", name, moveError.localizedDescription]);
+
+    // TexturePackLibrary turns this into the pack's own file list, so uninstalling takes nothing else.
+    std::string installed;
+    for (const std::string& path : paths)
+        installed += path + "\n";
+    [[NSData dataWithBytes:installed.data() length:installed.size()]
+        writeToURL:[target URLByAppendingPathComponent:@".armsx2-installed"] atomically:YES];
     return @(serial->c_str());
 }
 

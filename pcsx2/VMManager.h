@@ -28,7 +28,6 @@ enum class VMState
 	Initializing,
 	Running,
 	Paused,
-	Resetting,
 	Stopping,
 };
 
@@ -122,13 +121,17 @@ namespace VMManager
 	VMState GetState();
 
 	/// Alters the current state of the VM.
-	void SetState(VMState state);
+	/// `keep_taps` is SetPaused()'s.
+	void SetState(VMState state, bool keep_taps = false);
 
 	/// Returns true if there is an active virtual machine.
 	bool HasValidVM();
 
 	/// Returns the path of the disc currently running.
 	std::string GetDiscPath();
+
+	/// Returns the data directory from the current arcade game config.
+	std::string GetArcadeGameDataDirectory();
 
 	/// Returns the serial of the disc currently running.
 	std::string GetDiscSerial();
@@ -150,6 +153,8 @@ namespace VMManager
 
 	/// Returns the path to the ELF which is currently running. Only safe to read on the EE thread.
 	const std::string& GetCurrentELF();
+	/// CPU thread. Empty when the executable was not inspected for debugging.
+	const std::string& GetCurrentELFDigest();
 
 	/// Initializes all system components. May restart itself asynchronously
 	/// using the provided hardcore_disable_callback function. Will call the
@@ -168,17 +173,24 @@ namespace VMManager
 	/// Resets all subsystems to a cold boot if it's safe to do so.
 	bool RequestReset();
 
-	/// Resets all subsystems to a cold boot.
+	/// Resets all subsystems to a cold boot. Called inside Execute(), it only asks for the reset,
+	/// which is done, whether the VM is then running or paused, before Execute() returns.
 	void Reset();
 
 	/// Runs the VM until the CPU execution is canceled.
 	void Execute();
 
+	/// Posts work to the CPU thread. A vsync pump may receive it inside Execute(),
+	/// but the operation itself always runs after guest execution has unwound.
+	void RunAtExecutionBoundary(std::function<void()> task);
+
 	/// Polls input, updates subsystems which are present while paused/inactive.
 	void IdlePollUpdate();
 
 	/// Changes the pause state of the VM, resetting anything needed when unpausing.
-	void SetPaused(bool paused);
+	/// The game does not see a button that was tapped during the pause. With `keep_taps` it does: for the end of a
+	/// pause in which the player stayed in the game, such as the one for an autosave.
+	void SetPaused(bool paused, bool keep_taps = false);
 
 	/// Reloads settings, and applies any changes present.
 	void ApplySettings();
@@ -191,6 +203,15 @@ namespace VMManager
 	/// The layer is otherwise only read at boot, so until then it keeps answering with what
 	/// the file said then, both for values and for which settings the database may overwrite.
 	bool ReloadGameSettingsLayer();
+
+	/// CPU thread only. After refreshing the game layer, apply a pacing-only edit
+	/// without reapplying unrelated settings or changing the speed limiter.
+	void ApplyDynamicPacing();
+
+	/// CPU thread only. Turns texture dumping on or off for the running game, without storing it: it
+	/// stays that way until the stored choice changes or the game ends. Returns whether it is on now,
+	/// false without a game.
+	bool ToggleTextureDumping();
 
 	/// Reloads game patches.
 	void ReloadPatches(bool reload_files, bool reload_enabled_list, bool verbose, bool verbose_if_changed);
@@ -228,10 +249,12 @@ namespace VMManager
 	/// Returns the path to save state for the specified disc/elf.
 	std::string GetSaveStateFileName(const char* filename, s32 slot, bool backup = false);
 
-	/// Returns true if there is a save state in the specified slot.
+	/// Returns true if there is a save state in the specified slot, or one is being written to it.
 	bool HasSaveStateInSlot(const char* game_serial, u32 game_crc, s32 slot);
 
-	/// Loads state from the specified file.
+	/// Loads state from the specified file. A state that is refused leaves the VM as it was.
+	/// One that turns out to be broken after its first parts were loaded resets the VM, unless another state loads
+	/// in full before the reset.
 	bool LoadState(const char* filename, Error* error = nullptr);
 
 	/// Loads state from the specified slot.
@@ -243,6 +266,16 @@ namespace VMManager
 
 	/// Saves state to the specified slot.
 	void SaveStateToSlot(s32 slot, bool zip_on_thread, std::function<void(const std::string&)> error_callback);
+
+	/// Saves a state to memory, under the same conditions as SaveState(). `state` is left alone if it is refused.
+	/// For a frontend that keeps the states itself. It may take one every frame to rewind, so this shows no messages.
+	bool SaveStateToBuffer(std::vector<u8>* state, Error* error);
+
+	/// Loads a state that SaveStateToBuffer() saved, under the same conditions and with the same result as LoadState().
+	bool LoadStateFromBuffer(std::span<const u8> state, Error* error);
+
+	/// Opens or closes the PINE server, whichever the settings and hardcore mode call for. CPU thread.
+	void ReloadPINE();
 
 	/// Waits until all compressing save states have finished saving to disk.
 	void WaitForSaveStateFlush();
@@ -259,6 +292,11 @@ namespace VMManager
 	/// Returns the target speed, based on the limiter mode.
 	float GetTargetSpeed();
 
+	/// The game's speed against its own while the Android panel lock runs it at the panel's rate, 1.0 otherwise.
+	/// Full speed is the target speed times this: a reader that judges whether the game reaches full speed divides
+	/// by it. Any thread.
+	float GetFollowedRate();
+
 	/// Ensures the target speed reflects the current configuration. Call if you change anything in
 	/// EmuConfig.EmulationSpeed without going through the usual config apply.
 	void UpdateTargetSpeed();
@@ -271,11 +309,21 @@ namespace VMManager
 	/// to measure work against.
 	bool IsUsingVSyncForTiming();
 
+	/// While on, the frame limiter stands aside: a libretro frontend runs the game a vsync at a time, at the
+	/// game's own rate, and a second clock would only drift against it. From any thread.
+	void SetPacedByFrontend(bool paced);
+
 	/// Returns the current frame rate of the virtual machine.
 	float GetFrameRate();
+#ifdef __ANDROID__
+	void SetAndroidFrameCap(u32 fps);
+#endif
 
 	/// Returns the desired vsync mode, depending on the runtime environment.
 	GSVSyncMode GetEffectiveVSyncMode();
+
+	/// Settings sent to the renderer, including temporary speed overrides.
+	Pcsx2Config::GSOptions GetEffectiveGSOptions();
 
 	/// Returns true if presents can be skipped, when running outside of normal speed.
 	bool ShouldAllowPresentThrottle();
@@ -321,6 +369,10 @@ namespace VMManager
 
 	/// Returns the path for the game settings ini file for the specified CRC.
 	std::string GetGameSettingsPath(const std::string_view game_serial, u32 game_crc);
+
+	/// Returns the file a game's settings are read from and belong in: the path above, or the older <CRC>.ini when only
+	/// that one exists. A new file under the serial would hide what the older one holds.
+	std::string FindGameSettingsPath(const std::string_view game_serial, u32 game_crc);
 
 	/// Returns the ISO override for an ELF via gamesettings.
 	std::string GetDiscOverrideFromGameSettings(const std::string& elf_path);
@@ -393,7 +445,7 @@ namespace VMManager
 		void SetBlockSystemConsole(bool block);
 
 		/// Initializes common host state, called on the CPU thread.
-		bool CPUThreadInitialize();
+		bool CPUThreadInitialize(bool enable_fast_forward_graphics = false);
 
 		/// Cleans up common host state, called on the CPU thread.
 		void CPUThreadShutdown();
@@ -401,12 +453,15 @@ namespace VMManager
 		/// Whether the caller is the CPU thread, i.e. the thread that ran CPUThreadInitialize().
 		/// The CPU thread owns EmuConfig and is the sole producer into the MTGS ring, so most core
 		/// mutation is only legal from it — everything else must marshal via Host::RunOnCPUThread()
-		/// (or Host::RunOnGSThread(), which chains through it). Returns true when no CPU thread is
+		/// (MTGS::RunOnGSThread() does so by itself). Returns true when no CPU thread is
 		/// registered, so startup/teardown and CPU-thread-less test harnesses stay unencumbered.
 		bool IsOnCPUThread();
 
-		/// Resets any state for hotkey-related VMs, called on VM startup.
+		/// Discard any previous hold on boot or an explicit speed selection.
 		void ResetVMHotkeyState();
+
+		/// Restore the speed that was active before the hold.
+		void CancelTurboHold();
 
 		/// Updates the variables in the EmuFolders namespace, reloading subsystems if needed.
 		void UpdateEmuFolders();
@@ -431,6 +486,10 @@ namespace VMManager
 
 		/// Called when the internal frame rate changes.
 		void FrameRateChanged();
+
+		/// Map guest cycles to real time using the current field's limiter deadline.
+		s64 GetLimiterTicksPerFrame();
+		u64 GetLimiterFrameStart();
 
 		/// Throttles execution, or limits the frame rate.
 		void Throttle(bool vsync_start);
@@ -477,6 +536,12 @@ namespace VMManager
 		/// The recompiler tests run with no VM, so GetState() reads Shutdown and the EE event
 		/// test returns at its first check; a test of the event test itself sets Running.
 		void SetStateForTests(VMState state);
+		void SetLimiterForTests(LimiterModeType mode, float speed, bool enable_fast_forward_graphics = false);
+		/// Tests only: registers the calling thread as the CPU thread, or, with false, leaves none registered.
+		void SetCPUThreadForTests(bool registered);
+		/// Tests only: while on, a save waits before it packs and writes its state, so it is under way however fast
+		/// the machine is. A save on the calling thread would never return.
+		void HoldSavesForTests(bool hold);
 #endif
 	} // namespace Internal
 } // namespace VMManager

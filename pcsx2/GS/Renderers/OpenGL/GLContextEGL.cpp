@@ -434,9 +434,6 @@ void GLContextEGL::ResizeSurface(u32 new_surface_width /*= 0*/, u32 new_surface_
 
 bool GLContextEGL::SwapBuffers()
 {
-	if (m_abandoned)
-		return false;
-
 	return eglSwapBuffers(m_display, m_surface);
 }
 
@@ -447,9 +444,6 @@ bool GLContextEGL::IsCurrent()
 
 bool GLContextEGL::MakeCurrent()
 {
-	if (m_abandoned)
-		return false;
-
 	if (!eglMakeCurrent(m_display, m_surface, m_surface, m_context))
 	{
 		Console.ErrorFmt("eglMakeCurrent() failed: 0x{:x}", eglGetError());
@@ -461,24 +455,7 @@ bool GLContextEGL::MakeCurrent()
 
 bool GLContextEGL::DoneCurrent()
 {
-	if (m_abandoned)
-		return true;
-
 	return eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-}
-
-bool GLContextEGL::ReleaseThread()
-{
-	// Nothing to offer here. Once the display this context belongs to has been
-	// terminated, every EGL entry point called from this thread blocks forever
-	// on a driver lock that is never handed back - eglMakeCurrent and
-	// eglReleaseThread alike. eglReleaseThread is specified not to need a
-	// display, which makes it the one that ought to work, and it does not.
-	//
-	// So: say so, and let the caller decide. Anything else trades a black
-	// picture for a permanently stuck GS thread, which also hangs the frontend
-	// the next time it unloads the content.
-	return false;
 }
 
 bool GLContextEGL::SupportsNegativeSwapInterval() const
@@ -593,12 +570,6 @@ bool GLContextEGL::CheckConfigSurfaceFormat(EGLConfig config)
 
 void GLContextEGL::DestroyContext()
 {
-	if (m_abandoned)
-	{
-		m_context = EGL_NO_CONTEXT;
-		return;
-	}
-
 	if (eglGetCurrentContext() == m_context)
 		eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 
@@ -611,12 +582,6 @@ void GLContextEGL::DestroyContext()
 
 void GLContextEGL::DestroySurface()
 {
-	if (m_abandoned)
-	{
-		m_surface = EGL_NO_SURFACE;
-		return;
-	}
-
 	if (eglGetCurrentSurface(EGL_DRAW) == m_surface)
 		eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 

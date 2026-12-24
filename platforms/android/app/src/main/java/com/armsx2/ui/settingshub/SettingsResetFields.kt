@@ -25,43 +25,41 @@ import org.json.JSONObject
 internal val SETTINGS_CATEGORY_FIELDS: Map<SettingsCategory, List<String>> = mapOf(
     // PerformanceTab.kt
     SettingsCategory.Performance to listOf(
-        "autoTune", "dynamicEeCycleRate",
-        "eeClampMode", "eeCycleRate", "eeCycleSkip", "eeFpuRoundMode",
-        "fastCDVD", "fpsLimit", "frameSkip", "framerateNtsc", "frameratePal",
-        "hwScaler", "intcStat", "iopThreadChoice", "iopThreadLag", "vu1ThreadChoice", "vuAot", "nominalSpeedPercent", "screenResOverride", "skipDuplicateFrames", "vu0RoundMode",
-        "vsyncQueueSize", "vu1ClampMode", "vu1Instant", "vu1RoundMode", "vuClampMode", "vuDeferredWrites",
-        "vuFlagHack", "vuNeonFusions", "vuSkipStallSim", "waitLoop",
+        "autoTune", "dynamicEeCycleRate", "dynamicPacing", "panelSync",
+        "eeCycleRate", "eeCycleSkip", "eeFpuRoundMode",
+        "fastCDVD", "fpsLimit", "frameLimitEnable", "gsSplitChoice", "frameSkip", "framerateNtsc", "frameratePal",
+        "intcStat", "iopThreadChoice", "iopThreadLag", "vu1ThreadChoice", "vuAot", "nominalSpeedPercent", "skipDuplicateFrames", "vu0RoundMode",
+        "vsyncQueueSize", "vu1Instant", "vu1RoundMode",
+        "vuFlagHack", "waitLoop",
         // LsfgSection lives on this tab. lsfgDllPath is deliberately NOT here: Reset restores
         // settings, and forgetting which file the user imported is not a setting being restored,
         // it is making them go and find their Lossless.dll again.
-        "lsfgEnabled", "lsfgMultiplier", "lsfgPerformance", "lsfgFp16", "lsfgFlowScale", "lsfgTargetRate",
+        "lsfgEnabled", "lsfgMultiplier", "lsfgPerformance", "lsfgFp16", "lsfgModel", "lsfgFlowScale", "lsfgTargetRate",
     ),
     // RendererTab.kt
     SettingsCategory.Graphics to listOf(
         "accurateBlendingUnit", "aspectRatio", "casMode", "casSharpness",
-        "customAspectRatio", "customDriverId", "deinterlaceMode", "displayBilinear", "dumpReplaceableTextures", "fmvAspectRatio",
-        "forceMaliFbFetch", "fsrSharpness", "fxaa", "gpuProfile", "gsSplitChoice", "hardwareDownloadMode",
-        "hwAa1", "hwAccurateAlphaTest", "hwMipmap", "hwRov", "loadTextureReplacements",
-        "loadTextureReplacementsAsync", "maxAnisotropy", "orientation", "overlayArt", "overlayOpacity",
+        "coalesceRenderPasses", "customAspectRatio", "customDriverId", "deinterlaceMode", "displayBilinear", "dumpReplaceableTextures", "fmvAspectRatio",
+        "forceMaliFbFetch", "fsrSharpness", "fxaa", "gpuProfile", "hardwareDownloadMode",
+        "hwAa1", "hwMipmap", "hwScaler", "hwRov", "maxAnisotropy", "orientation", "overlayArt", "overlayOpacity",
         "osdShowTextureReplacements", "portraitRenderTop", "landscapeRenderTop", "stretchY", "vrSideBySide", "vrSize", "vrDistance", "vrHeight", "autoProgressiveScan",
-        "precacheTextureReplacements", "renderer",
+        "renderer", "screenResOverride", "sgsrSharpness",
         "shadeBoost", "shadeBoostBrightness", "shadeBoostContrast", "shadeBoostGamma",
         "shadeBoostSaturation", "shaderChainEnabled", "shaderChainParams", "shaderChainPreset", "shaderChainScale",
         "textureFiltering", "texturePreloading", "textureUpscale", "triFilter", "tvShader", "upscaleFloat",
-        "upscaler", "useAngleOpenGL", "vsyncEnable",
+        "upscaler", "useAngleOpenGL",
     ),
     // AudioTab.kt
     SettingsCategory.Audio to listOf(
         "audioBufferMs", "audioFastForwardVolume", "audioMuted", "audioOpenSLES",
-        "audioOutputLatencyMs", "audioRecordingCompatible", "audioSwapChannels", "audioTimeStretch",
+        "audioRecordingCompatible", "audioSwapChannels", "audioTimeStretch",
         "audioVolume", "spu2LightweightMix", "spu2NeonReverb",
+        "micType", "micDevice1", "micDevice2", "micLevel",
     ),
     // NetworkTab.kt
     SettingsCategory.Network to listOf(
-        "dev9AutoGateway", "dev9AutoMask", "dev9Dns1", "dev9Dns2", "dev9EthApi", "dev9EthDevice",
-        "dev9EthEnable", "dev9EthHosts", "dev9EthLogDhcp", "dev9EthLogDns", "dev9Gateway",
-        "dev9HddEnable", "dev9HddFile", "dev9InterceptDhcp", "dev9Mask", "dev9ModeDns1",
-        "dev9ModeDns2", "dev9Ps2Ip", "ip", "url", "usbKeyboard",
+        "dev9Dns1", "dev9EthDevice", "dev9EthHosts", "dev9EthLogDhcp", "dev9EthLogDns",
+        "dev9ModeDns1", "dev9ModeDns2",
     ),
     // OverlayTab.kt
     SettingsCategory.OnScreen to listOf(
@@ -79,7 +77,8 @@ internal val SETTINGS_CATEGORY_FIELDS: Map<SettingsCategory, List<String>> = map
         "gamefixInstantDma", "gamefixOphFlag", "gamefixSkipMpeg",
         "gamefixSoftwareRendererFmv", "gamefixVif1Stall", "gamefixVuAddSub",
         "gamefixVuOverflow", "gamefixVuSync", "gamefixXgkick",
-        "enableFastmem", "recEE", "recIOP", "recVU0", "recVU1", "extraMemory",
+        "eeClampMode", "vuClampMode", "vu1ClampMode",
+        "enableFastmem", "recEE", "recIOP", "recVU0", "recVU1", "extraMemory", "cdvdPrecache",
         "alignSprite", "antiBlur", "autoFlush", "autoFlushSw", "bilinearUpscale", "cpuClutRender",
         "cpuFramebufferConversion", "cpuSpriteRenderBw", "cpuSpriteRenderLevel", "cropBottom",
         "cropLeft", "cropRight", "cropTop", "displayZoom", "disableDepthEmulation", "disableFramebufferFetch",
@@ -91,8 +90,8 @@ internal val SETTINGS_CATEGORY_FIELDS: Map<SettingsCategory, List<String>> = map
         "nativeScaling", "overrideTextureBarriers", "preloadFrameData", "readTargetsWhenClosing",
         "roundSprite", "screenOffsets", "showOverscan", "skipDrawEnd", "skipDrawStart",
         "spinCpuReadbacks", "spinGpuReadbacks", "swThreads", "swThreadsHeight",
-        "syncToHostRefresh", "textureInsideRt", "textureOffsetX", "textureOffsetY",
-        "unscaledPaletteDraw", "useBlitSwapChain",
+        "textureInsideRt", "textureOffsetX", "textureOffsetY",
+        "unscaledPaletteDraw",
         // Not a Settings field: the game database entries switched off for this game, which the
         // Fixes tab lists. Resetting the tab turns them back on. Global scope never has it.
         com.armsx2.config.GameDbOverrides.OFF_KEY,
@@ -115,6 +114,10 @@ internal fun Settings.resetCategory(category: SettingsCategory): Settings {
 /** The per-game override keys belonging to [category], for a scoped per-game reset. */
 internal fun categoryOverrideKeys(category: SettingsCategory): List<String> =
     SETTINGS_CATEGORY_FIELDS[category].orEmpty()
+
+/** Reset can drop a pin even when its value matches the current database default. */
+internal fun resetsOnlyDynamicPacing(overrides: JSONObject, category: SettingsCategory): Boolean =
+    categoryOverrideKeys(category).filter(overrides::has) == listOf("dynamicPacing")
 
 /** True when this tab has anything the Reset button could restore. */
 internal fun categoryHasResettableSettings(category: SettingsCategory): Boolean =

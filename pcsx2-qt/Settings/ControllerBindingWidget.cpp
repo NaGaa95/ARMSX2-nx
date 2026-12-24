@@ -162,6 +162,7 @@ void ControllerBindingWidget::onTypeChanged()
 	}
 
 	updateHeaderToolButtons();
+	QtUtils::IgnoreWheelUnlessFocused(this);
 
 	// no need to do this on first init, only changes
 	if (!is_initializing)
@@ -251,15 +252,15 @@ void ControllerBindingWidget::onClearBindingsClicked()
 			Pad::ClearPortBindings(*Host::Internal::GetBaseSettingsLayer(), m_port_number);
 		}
 		Host::CommitBaseSettingChanges();
+		g_emu_thread->applySettings();
 	}
 	else
 	{
 		Pad::ClearPortBindings(*m_dialog->getProfileSettingsInterface(), m_port_number);
-		QtHost::SaveGameSettings(m_dialog->getProfileSettingsInterface(), false);
+		m_dialog->saveAndReloadGameSettings();
 	}
 
 	// force a refresh after clearing
-	g_emu_thread->applySettings();
 	onTypeChanged();
 }
 
@@ -281,24 +282,21 @@ void ControllerBindingWidget::doDeviceAutomaticBinding(const QString& device)
 			result = Pad::MapController(*Host::Internal::GetBaseSettingsLayer(), m_port_number, mapping);
 		}
 		if (result)
+		{
 			Host::CommitBaseSettingChanges();
+			g_emu_thread->applySettings();
+		}
 	}
 	else
 	{
 		result = Pad::MapController(*m_dialog->getProfileSettingsInterface(), m_port_number, mapping);
 		if (result)
-		{
-			m_dialog->getProfileSettingsInterface()->Save();
-			g_emu_thread->reloadInputBindings();
-		}
+			m_dialog->saveAndReloadGameSettings();
 	}
 
 	// force a refresh after mapping
 	if (result)
-	{
-		g_emu_thread->applySettings();
 		onTypeChanged();
-	}
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1128,6 +1126,7 @@ void USBDeviceWidget::populatePages()
 	}
 
 	updateHeaderToolButtons();
+	QtUtils::IgnoreWheelUnlessFocused(this);
 }
 
 void USBDeviceWidget::onTypeChanged()
@@ -1216,15 +1215,15 @@ void USBDeviceWidget::onClearBindingsClicked()
 			USB::ClearPortBindings(*Host::Internal::GetBaseSettingsLayer(), m_port_number);
 		}
 		Host::CommitBaseSettingChanges();
+		g_emu_thread->applySettings();
 	}
 	else
 	{
 		USB::ClearPortBindings(*m_dialog->getProfileSettingsInterface(), m_port_number);
-		m_dialog->getProfileSettingsInterface()->Save();
+		m_dialog->saveAndReloadGameSettings();
 	}
 
 	// force a refresh after clearing
-	g_emu_thread->applySettings();
 	onTypeChanged();
 }
 
@@ -1246,24 +1245,21 @@ void USBDeviceWidget::doDeviceAutomaticBinding(const QString& device)
 			result = USB::MapDevice(*Host::Internal::GetBaseSettingsLayer(), m_port_number, mapping);
 		}
 		if (result)
+		{
 			Host::CommitBaseSettingChanges();
+			g_emu_thread->applySettings();
+		}
 	}
 	else
 	{
 		result = USB::MapDevice(*m_dialog->getProfileSettingsInterface(), m_port_number, mapping);
 		if (result)
-		{
-			m_dialog->getProfileSettingsInterface()->Save();
-			g_emu_thread->reloadInputBindings();
-		}
+			m_dialog->saveAndReloadGameSettings();
 	}
 
 	// force a refresh after mapping
 	if (result)
-	{
-		g_emu_thread->applySettings();
 		onTypeChanged();
-	}
 }
 
 //////////////////////////////////////////////////////////////////////////

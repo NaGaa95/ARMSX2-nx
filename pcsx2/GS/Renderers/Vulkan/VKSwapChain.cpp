@@ -6,6 +6,8 @@
 #include "GS/Renderers/Vulkan/GSLsfg.h"
 #include "GS/Renderers/Vulkan/VKBuilders.h"
 #include "GS/Renderers/Vulkan/VKSwapChain.h"
+#include "GS/PanelRecord.h"
+#include "PerformanceMetrics.h"
 #include "VMManager.h"
 
 #include "common/Assertions.h"
@@ -31,11 +33,8 @@
 #include <X11/Xlib.h>
 #endif
 
-#if defined(VK_USE_PLATFORM_ANDROID_KHR)
-#include <android/native_window.h>
-#endif
-
-#if defined(VK_USE_PLATFORM_ANDROID_KHR)
+#ifdef __ANDROID__
+#include <android/api-level.h>
 #include <android/native_window.h>
 #endif
 
@@ -714,7 +713,10 @@ bool VKSwapChain::SelectPresentMode(VkSurfaceKHR surface, GSVSyncMode* vsync_mod
 			}
 			else if (CheckForMode(VK_PRESENT_MODE_MAILBOX_KHR))
 			{
+				// Android never offers immediate, and rebuilds the swap chain far more often.
+#ifndef __ANDROID__
 				WARNING_LOG("Immediate not supported for vsync-disabled, using mailbox.");
+#endif
 				*present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
 				*vsync_mode = GSVSyncMode::Mailbox;
 			}
@@ -943,34 +945,6 @@ bool VKSwapChain::CreateSwapChain()
 	}
 	size = RotationSwapsAxes(m_pre_rotation) ? VkExtent2D{image_size.height, image_size.width} : image_size;
 
-	// One-shot log of the resolved swapchain config — useful for WSI-path diagnosis
-	// (e.g. comparing VK_KHR_display vs a Wayland surface on the same device).
-	{
-		const char* wsi_name = "?";
-		switch (m_window_info.type)
-		{
-			case WindowInfo::Type::Surfaceless: wsi_name = "Surfaceless"; break;
-			case WindowInfo::Type::Win32:       wsi_name = "Win32"; break;
-			case WindowInfo::Type::X11:         wsi_name = "X11"; break;
-			case WindowInfo::Type::Wayland:     wsi_name = "Wayland"; break;
-			case WindowInfo::Type::MacOS:       wsi_name = "MacOS"; break;
-			case WindowInfo::Type::VulkanDirect: wsi_name = "VulkanDirect"; break;
-			case WindowInfo::Type::Android:      wsi_name = "Android"; break;
-		}
-		Console.WriteLnFmt(
-			"Vulkan: Swapchain {}x{} fmt={} colorspace={} present={} images={} (desired={} min={} max={}) wsi={} "
-			"surface_transform=0x{:x} supported=0x{:x} window_rotation={} pre_rotation={} image_size={}x{}{}",
-			size.width, size.height, static_cast<unsigned>(surface_format->format),
-			static_cast<unsigned>(surface_format->colorSpace),
-			PresentModeToString(m_present_mode), image_count,
-			desired_image_count, surface_capabilities.minImageCount, surface_capabilities.maxImageCount,
-			wsi_name, static_cast<unsigned>(surface_capabilities.currentTransform),
-			static_cast<unsigned>(surface_capabilities.supportedTransforms),
-			static_cast<unsigned>(m_window_info.surface_rotation) * 90u,
-			static_cast<unsigned>(m_pre_rotation) * 90u, image_size.width, image_size.height,
-			GSConfig.DisableSwapChainPreRotation ? " (pre-rotation off by setting)" : "");
-	}
-
 	VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
 	if (!(surface_capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR))
 	{
@@ -997,7 +971,15 @@ bool VKSwapChain::CreateSwapChain()
 	VkSwapchainKHR old_swap_chain;
 	// RDNA4 experences a 2s delay in the following 2-3 vkAcquireNextImageKHR calls if we pass the old swapchain to the new one.
 	// Instead, pass null. This requires us to have freed the old image, which we already do with the swapchain maintenance extension.
-	if (GSDeviceVK::GetInstance()->IsDeviceAMD() && GSDeviceVK::GetInstance()->GetOptionalExtensions().vk_swapchain_maintenance1)
+	bool destroy_first =
+		GSDeviceVK::GetInstance()->IsDeviceAMD() && GSDeviceVK::GetInstance()->GetOptionalExtensions().vk_swapchain_maintenance1;
+#ifdef __ANDROID__
+	// Up to Android 10, vkDestroySwapchainKHR crashes on a swap chain that was presented with VK_GOOGLE_display_timing
+	// (Panel Sync, frame generation) and then replaced: it turns the timestamps off on the window, which is null by
+	// then. Destroyed before it is replaced, the swap chain still has its window.
+	destroy_first |= android_get_device_api_level() < 30;
+#endif
+	if (destroy_first)
 	{
 		vkDestroySwapchainKHR(GSDeviceVK::GetInstance()->GetDevice(), m_swap_chain, nullptr);
 		old_swap_chain = VK_NULL_HANDLE;
@@ -1006,7 +988,14 @@ bool VKSwapChain::CreateSwapChain()
 		old_swap_chain = m_swap_chain;
 
 	m_swap_chain = VK_NULL_HANDLE;
+#ifdef __ANDROID__
+	// No chain presents to the window until this one is made.
+	PanelSync::record.present_mode.store(-1, std::memory_order_relaxed);
+#endif
 
+	// The modes a present may switch to: only the one the chain is made with, since SetPresentMode makes a new chain.
+	// Attaching the list still matters. Without it Mesa's Wayland code gives a MAILBOX chain at least four images; with
+	// it the chain has the image_count chosen above.
 	// VK_EXT_swapchain_maintenance1 types/enums are aliases of VK_KHR_swapchain_maintenance1 types/enums.
 	const VkSwapchainPresentModesCreateInfoKHR modes_info{VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_MODES_CREATE_INFO_KHR, nullptr, 1u, &m_present_mode};
 
@@ -1074,18 +1063,7 @@ bool VKSwapChain::CreateSwapChain()
 #endif
 
 	res = vkCreateSwapchainKHR(GSDeviceVK::GetInstance()->GetDevice(), &swap_chain_info, nullptr, &m_swap_chain);
-	if (res != VK_SUCCESS)
-	{
-		LOG_VULKAN_ERROR(res, "vkCreateSwapchainKHR failed: ");
-		return false;
-	}
-#ifdef __SWITCH2__
-	// A new swapchain can reset the window's pacing: reapply nx2's.
-	nx2DisplayReapply();
-#endif
-
-	// Now destroy the old swap chain, since it's been recreated.
-	// We can do this immediately since all work should have been completed before calling resize.
+	// Passing oldSwapchain retires it even if creation fails.
 	if (old_swap_chain != VK_NULL_HANDLE)
 	{
 #ifdef ARMSX2_NX
@@ -1093,6 +1071,17 @@ bool VKSwapChain::CreateSwapChain()
 #endif
 		vkDestroySwapchainKHR(GSDeviceVK::GetInstance()->GetDevice(), old_swap_chain, nullptr);
 	}
+	if (res != VK_SUCCESS)
+	{
+		m_swap_chain = VK_NULL_HANDLE;
+		LOG_VULKAN_ERROR(res, "vkCreateSwapchainKHR failed: ");
+		return false;
+	}
+#ifdef __SWITCH2__
+	// A new swapchain can reset the window's pacing: reapply nx2's.
+	nx2DisplayReapply();
+#endif
+	PerformanceMetrics::OnSwapChainCreated();
 
 	m_window_info.surface_width = std::max(1u, size.width);
 	m_window_info.surface_height = std::max(1u, size.height);
@@ -1103,7 +1092,7 @@ bool VKSwapChain::CreateSwapChain()
 	pxAssert(m_images.empty());
 
 	res = vkGetSwapchainImagesKHR(GSDeviceVK::GetInstance()->GetDevice(), m_swap_chain, &image_count, nullptr);
-	if (res != VK_SUCCESS)
+	if (res != VK_SUCCESS || image_count == 0)
 	{
 		LOG_VULKAN_ERROR(res, "vkGetSwapchainImagesKHR failed: ");
 		return false;
@@ -1111,7 +1100,11 @@ bool VKSwapChain::CreateSwapChain()
 
 	std::vector<VkImage> images(image_count);
 	res = vkGetSwapchainImagesKHR(GSDeviceVK::GetInstance()->GetDevice(), m_swap_chain, &image_count, images.data());
-	pxAssert(res == VK_SUCCESS);
+	if (res != VK_SUCCESS || image_count == 0)
+	{
+		LOG_VULKAN_ERROR(res, "vkGetSwapchainImagesKHR failed: ");
+		return false;
+	}
 #ifdef ARMSX2_NX
 	SwitchLSFG_AttachSwapchain(m_swap_chain, {m_image_width, m_image_height}, images.data(), image_count, lsfg_swap_chain);
 #endif
@@ -1149,6 +1142,40 @@ bool VKSwapChain::CreateSwapChain()
 	{
 		if (!CreateSemaphore(&semaphore))
 			return false;
+	}
+
+#ifdef __ANDROID__
+	// For the panel lock, which runs only on a mailbox chain, and the problem report.
+	PanelSync::record.present_mode.store(static_cast<s32>(m_present_mode), std::memory_order_relaxed);
+	PanelSync::record.images.store(static_cast<u32>(m_images.size()), std::memory_order_relaxed);
+#endif
+
+	// One-shot log of the resolved swapchain config — useful for WSI-path diagnosis
+	// (e.g. comparing VK_KHR_display vs a Wayland surface on the same device).
+	{
+		const char* wsi_name = "?";
+		switch (m_window_info.type)
+		{
+			case WindowInfo::Type::Surfaceless: wsi_name = "Surfaceless"; break;
+			case WindowInfo::Type::Win32:       wsi_name = "Win32"; break;
+			case WindowInfo::Type::X11:         wsi_name = "X11"; break;
+			case WindowInfo::Type::Wayland:     wsi_name = "Wayland"; break;
+			case WindowInfo::Type::MacOS:       wsi_name = "MacOS"; break;
+			case WindowInfo::Type::VulkanDirect: wsi_name = "VulkanDirect"; break;
+			case WindowInfo::Type::Android:      wsi_name = "Android"; break;
+		}
+		Console.WriteLnFmt(
+			"Vulkan: Swapchain {}x{} fmt={} colorspace={} present={} images={} (requested={} desired={} min={} max={}) wsi={} "
+			"surface_transform=0x{:x} supported=0x{:x} window_rotation={} pre_rotation={} image_size={}x{}{}",
+			size.width, size.height, static_cast<unsigned>(surface_format->format),
+			static_cast<unsigned>(surface_format->colorSpace),
+			PresentModeToString(m_present_mode), image_count, swap_chain_info.minImageCount,
+			desired_image_count, surface_capabilities.minImageCount, surface_capabilities.maxImageCount,
+			wsi_name, static_cast<unsigned>(surface_capabilities.currentTransform),
+			static_cast<unsigned>(surface_capabilities.supportedTransforms),
+			static_cast<unsigned>(m_window_info.surface_rotation) * 90u,
+			static_cast<unsigned>(m_pre_rotation) * 90u, image_size.width, image_size.height,
+			GSConfig.DisableSwapChainPreRotation ? " (pre-rotation off by setting)" : "");
 	}
 
 	return true;
@@ -1200,6 +1227,10 @@ void VKSwapChain::DestroySwapChain()
 	m_swap_chain = VK_NULL_HANDLE;
 	m_window_info.surface_width = 0;
 	m_window_info.surface_height = 0;
+#ifdef __ANDROID__
+	// No chain presents to the window now: the panel lock stops until one does again.
+	PanelSync::record.present_mode.store(-1, std::memory_order_relaxed);
+#endif
 }
 
 VkFormat VKSwapChain::GetTextureFormat() const
@@ -1322,7 +1353,6 @@ bool VKSwapChain::SetPresentMode(VkPresentModeKHR present_mode)
 bool VKSwapChain::RebuildSwapChain(VkPresentModeKHR present_mode)
 {
 	m_present_mode = present_mode;
-
 	ReleaseCurrentImage();
 	DestroySwapChainImages();
 	if (!CreateSwapChain())

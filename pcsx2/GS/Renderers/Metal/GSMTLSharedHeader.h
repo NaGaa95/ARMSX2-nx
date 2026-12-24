@@ -41,7 +41,6 @@ struct GSMTLPresentPSUniform
 	vector_float2 rcp_target_resolution; ///< 1 / target_resolution
 	vector_float2 source_resolution;
 	vector_float2 rcp_source_resolution; ///< 1 / source_resolution
-	float time;
 };
 
 struct GSMTLInterlacePSUniform
@@ -178,6 +177,7 @@ enum GSMTLFnConstants
 	GSMTLConstantIndex_PS_PAL_FMT,
 	GSMTLConstantIndex_PS_DST_FMT,
 	GSMTLConstantIndex_PS_DEPTH_FMT,
+	GSMTLConstantIndex_PS_DEPTH_AT_PIXEL,
 	GSMTLConstantIndex_PS_AEM,
 	GSMTLConstantIndex_PS_FBA,
 	GSMTLConstantIndex_PS_FOG,

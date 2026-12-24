@@ -46,7 +46,8 @@ object GameDbOverrides {
         val keys: List<String>,
     )
 
-    private val entryCache = HashMap<String, List<Entry>>()
+    /** Internal so tests, which have no native game database, can fill it. */
+    internal val entryCache = HashMap<String, List<Entry>>()
 
     /** What the database sets for [serial], in the order the core applies it. */
     fun entriesFor(serial: String?): List<Entry> {
@@ -74,8 +75,9 @@ object GameDbOverrides {
         )
     }
 
+    /** Internal for the same reason as [entryCache]. */
     @Volatile
-    private var claimingKeyCache: Set<String>? = null
+    internal var claimingKeyCache: Set<String>? = null
 
     /** Every "section/key" whose presence in a per-game file claims some database setting. */
     fun claimingKeys(): Set<String> {
@@ -211,7 +213,7 @@ object GameDbOverrides {
         while (names.hasNext()) {
             val field = names.next()
             if (field == OFF_KEY || !json.has(field)) continue
-            val moved = contendedKeysMovedBy(field, json, globalJson.opt(field), effective, contended)
+            val moved = keysMovedByAny(field, json, globalJson.opt(field), effective, contended)
             if (moved.isNotEmpty()) out[field] = moved
         }
         return out
@@ -342,6 +344,8 @@ object GameDbOverrides {
 
             val json = updated.toJson()
             for (field in changed.filter(overrides::has)) {
+                // A pacing choice stays pinned even if the database later changes its default.
+                if (field == "dynamicPacing") continue
                 val atDatabase = entries.filter { entry ->
                     val how = GameDbFields.sets[entry.name]
                     how != null && how.field == field && GameDbFields.isDatabaseValue(how, json.opt(field), entry.value)

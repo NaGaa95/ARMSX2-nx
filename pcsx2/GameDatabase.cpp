@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "GameDatabase.h"
+#include "common/SettingsInterface.h"
 
 #include "AutoTune/AutoTuneApplier.h"
 #ifdef ARMSX2_EMBEDDED_RESOURCES
@@ -561,9 +562,32 @@ static std::optional<GSUserHackOverride> UserHackOverrideForHWFix(GameDatabaseSc
 			return GSUserHackOverride::GPUTargetCLUT;
 		case GameDatabaseSchema::GSHWFixId::RewriteLargeSTCoords:
 			return GSUserHackOverride::RewriteLargeST;
+		case GameDatabaseSchema::GSHWFixId::SkipDrawStart:
+			return GSUserHackOverride::SkipDrawStart;
+		case GameDatabaseSchema::GSHWFixId::SkipDrawEnd:
+			return GSUserHackOverride::SkipDrawEnd;
+		case GameDatabaseSchema::GSHWFixId::NativeCounterDraws:
+			return GSUserHackOverride::NativeCounterDraws;
 		default:
 			return std::nullopt;
 	}
+}
+
+bool GameDatabase::ResolveDynamicPacing(const GameDatabaseSchema::GameEntry* game, const SettingsInterface* game_layer, bool apply_auto)
+{
+	bool enabled;
+	if (game_layer && game_layer->GetBoolValue("EmuCore/Speedhacks", "DynamicPacing", &enabled))
+		return enabled;
+
+	if (apply_auto && game)
+	{
+		for (const auto& [hack, value] : game->speedHacks)
+		{
+			if (hack == SpeedHack::DynamicPacing)
+				return value != 0;
+		}
+	}
+	return false;
 }
 
 void GameDatabaseSchema::GameEntry::applyGameFixes(
@@ -863,7 +887,8 @@ bool GameDatabaseSchema::GameEntry::configMatchesHWFix(const Pcsx2Config::GSOpti
 			return (static_cast<int>(config.UserHacks_GPUTargetCLUTMode) == value);
 
 		case GSHWFixId::GPUPaletteConversion:
-			return (config.GPUPaletteConversion == ((value > 1) ? (config.TexturePreloading == TexturePreloadingLevel::Full) : (value != 0)));
+			return (value > 1) ? (config.TexturePreloading != TexturePreloadingLevel::Full || config.GPUPaletteConversion) :
+				(config.GPUPaletteConversion == (value != 0));
 
 		case GSHWFixId::MinimumBlendingLevel:
 			return (static_cast<int>(config.AccurateBlendingUnit) >= value);
@@ -902,7 +927,8 @@ void GameDatabaseSchema::GameEntry::applyGSHardwareFixes(
 
 	// Only apply GS HW fixes if the user hasn't manually enabled HW fixes.
 	const bool apply_auto_fixes = !config.ManualUserHacks;
-	const bool is_sw_renderer = EmuConfig.GS.Renderer == GSRendererType::SW;
+	const bool is_sw_renderer = config.Renderer == GSRendererType::SW;
+	bool conditional_palette_conversion = false;
 	if (!apply_auto_fixes && !quiet)
 		Console.Warning("GameDB: Manual GS hardware renderer fixes are enabled, not using automatic hardware renderer fixes from GameDB.");
 
@@ -1134,10 +1160,9 @@ void GameDatabaseSchema::GameEntry::applyGSHardwareFixes(
 
 			case GSHWFixId::GPUPaletteConversion:
 			{
-				// if 2, enable paltex when preloading is full, otherwise leave as-is
-				if (value > 1)
-					config.GPUPaletteConversion = (config.TexturePreloading == TexturePreloadingLevel::Full) ? true : config.GPUPaletteConversion;
-				else
+				// The conditional mode depends on the final texture preloading level.
+				conditional_palette_conversion = (value > 1);
+				if (!conditional_palette_conversion)
 					config.GPUPaletteConversion = (value != 0);
 			}
 			break;
@@ -1270,8 +1295,19 @@ void GameDatabaseSchema::GameEntry::applyGSHardwareFixes(
 			Console.WriteLn("GameDB: Enabled GS Hardware Fix: %s to [mode=%d]", getHWFixName(id), value);
 	}
 
-	// fixup skipdraw range just in case the db has a bad range (but the linter should catch this)
-	config.SkipDrawEnd = std::max(config.SkipDrawStart, config.SkipDrawEnd);
+	if (conditional_palette_conversion && config.TexturePreloading == TexturePreloadingLevel::Full)
+		config.GPUPaletteConversion = true;
+
+	// Where the end alone is explicitly claimed, keep it (including zero/off).
+	// Otherwise repair invalid ranges by raising the end as before.
+	const bool start_claimed = overrides.Has(GSHWFixId::SkipDrawStart) ||
+		config.IsUserHackPinned(GSUserHackOverride::SkipDrawStart);
+	const bool end_claimed = overrides.Has(GSHWFixId::SkipDrawEnd) ||
+		config.IsUserHackPinned(GSUserHackOverride::SkipDrawEnd);
+	if (end_claimed && !start_claimed)
+		config.SkipDrawStart = std::min(config.SkipDrawStart, config.SkipDrawEnd);
+	else
+		config.SkipDrawEnd = std::max(config.SkipDrawStart, config.SkipDrawEnd);
 
 	if (quiet)
 		return;

@@ -48,6 +48,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -109,8 +111,8 @@ import androidx.core.content.edit
  * tab uses.
  *
  * A row that edits a [com.armsx2.config.Settings] field names it with `field`, the key
- * Settings.toJson uses. That is what tints the row (see [OverrideMarks]): green where the game
- * database sets it for the game, soft red where it is not at a default. Each also gets a small marker,
+ * Settings.toJson uses. That is what tints the row (see [OverrideMarks]): purple where the game
+ * database sets it for the game, soft red where it differs from the inherited value or global default. Each also gets a small marker,
  * a diamond for the database and a circle for the player, so it does not rest on colour alone. A row with no
  * `field` (an app preference, a preset, a picker over several fields) is never tinted.
  */
@@ -523,6 +525,24 @@ internal object SettingsControllerNav {
         return true
     }
 
+    // A setting's full description, per row, for Square: the "i" beside it is touch only.
+    private val infos = HashMap<String, Pair<String, String>>()
+
+    fun setInfo(id: String, info: Pair<String, String>?) {
+        if (info == null) infos.remove(id) else infos[id] = info
+    }
+
+    /** Set by Square; the highlighted row's [InfoHint] opens its panel and clears it. */
+    val infoRequest = mutableStateOf<Pair<String, String>?>(null)
+
+    /** Square on a highlighted setting with a description: open that description. */
+    fun openInfo(): Boolean {
+        val item = selectedItem() ?: return false
+        val info = infos[item.id] ?: return false
+        infoRequest.value = info
+        return true
+    }
+
     fun confirm(): Boolean {
         val item = selectedItem() ?: return false
         val before = com.armsx2.MenuSfx.lastPlayedAt()
@@ -623,6 +643,8 @@ internal fun Modifier.controllerFocusable(
     ring: Boolean = true,
     // What the button is called in PS2 Mode's lists, for a button whose id is not its label's key.
     ps2Label: String? = null,
+    // The row's title and full description, opened by Square on a controller.
+    info: Pair<String, String>? = null,
 ): Modifier = composed {
     // In PS2 Mode (a settings tab composed for its lists, see Ps2Collector), a button is an item
     // that does what the button does, named as the button is: by its id, which for most buttons is
@@ -655,9 +677,13 @@ internal fun Modifier.controllerFocusable(
                 onRight = onRight,
                 layer = navLayer,
             )
+            SettingsControllerNav.setInfo(controllerId, info)
         }
         DisposableEffect(controllerId) {
-            onDispose { SettingsControllerNav.unregister(controllerId) }
+            onDispose {
+                SettingsControllerNav.unregister(controllerId)
+                SettingsControllerNav.setInfo(controllerId, null)
+            }
         }
     }
     val selected = controllerId != null && SettingsControllerNav.isSelected(controllerId)
@@ -903,6 +929,7 @@ fun ToggleRow(
             .fillMaxWidth()
             .padding(vertical = 5.dp)
             .controllerFocusable(
+                info = description?.let { label to it },
                 controllerId = "toggle:$focusId",
                 // Only A flips it, so Left/Right can move focus past the switch without toggling it.
                 onConfirm = { emit(!value) },
@@ -1005,6 +1032,7 @@ fun IntSliderRow(
             .fillMaxWidth()
             .padding(vertical = 5.dp)
             .controllerFocusable(
+                info = description?.let { label to it },
                 controllerId = sliderId,
                 onConfirm = onResetSfx,
                 onLeft = { onChangeSfx((value - 1).coerceAtLeast(min)) },
@@ -1461,6 +1489,7 @@ fun SegmentedRow(
             .background(tint.container)
             .border(1.dp, tint.border, RoundedCornerShape(22.dp))
             .controllerFocusable(
+                info = description?.let { label to it },
                 controllerId = "segmented:$label",
                 onConfirm = {
                     if (options.isNotEmpty())
@@ -1531,6 +1560,43 @@ fun SegmentedRow(
     }
 }
 
+/** One choice as a chip of its own, highlighted as [SegmentedRow] highlights the option in force. */
+@Composable
+internal fun ChoiceChip(
+    label: String,
+    selected: Boolean,
+    controllerId: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val colors = MaterialTheme.colorScheme
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Text(
+                label,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        modifier = modifier.controllerFocusable(controllerId, shape, onConfirm = onClick),
+        shape = shape,
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = colors.primaryContainer,
+            selectedLabelColor = colors.primary,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            selectedBorderColor = colors.primary,
+            selectedBorderWidth = 1.dp,
+        ),
+    )
+}
+
 /** Multi-row variant for longer option lists. Keeps deinterlacing / hardware
  *  download choices readable inside the compact in-game overlay instead of
  *  letting a long chip strip run off-screen. */
@@ -1557,6 +1623,7 @@ fun SegmentedGridRow(
             .background(tint.container)
             .border(1.dp, tint.border, RoundedCornerShape(22.dp))
             .controllerFocusable(
+                info = description?.let { label to it },
                 controllerId = "segmented-grid:$label",
                 onConfirm = {
                     if (options.isNotEmpty())
@@ -1671,6 +1738,14 @@ internal fun OverrideMark.ps2(): Int = when (this) {
 @Composable
 internal fun InfoHint(title: String, message: String) {
     var open by remember { mutableStateOf(false) }
+    // Square on this row (SettingsControllerNav.openInfo).
+    val request = SettingsControllerNav.infoRequest.value
+    LaunchedEffect(request) {
+        if (request != null && request.first == title && request.second == message) {
+            SettingsControllerNav.infoRequest.value = null
+            open = true
+        }
+    }
     Box(
         modifier = Modifier
             .padding(start = 8.dp)

@@ -15,6 +15,8 @@
 #ifdef _WIN32
 #include <io.h> // _mktemp_s
 #else
+#include <cerrno>
+#include <sys/stat.h>
 #include <stdlib.h> // mktemp
 #include <unistd.h>
 #endif
@@ -69,7 +71,7 @@ INISettingsInterface::INISettingsInterface(std::string filename)
 
 INISettingsInterface::~INISettingsInterface()
 {
-	if (m_dirty)
+	if (m_dirty && m_save_on_destroy)
 		Save();
 }
 
@@ -87,6 +89,63 @@ bool INISettingsInterface::Load()
 	return (err == SI_OK);
 }
 
+#ifndef _WIN32
+bool INISettingsInterface::LoadForEdit()
+{
+	m_save_on_destroy = false;
+	if (m_filename.empty())
+		return false;
+
+	std::unique_lock lock(s_ini_load_save_mutex);
+	struct stat info;
+	if (lstat(m_filename.c_str(), &info) != 0)
+		return errno == ENOENT;
+	if (!S_ISREG(info.st_mode) || static_cast<size_t>(info.st_size) > SI_MAX_FILE_SIZE)
+		return false;
+
+	const auto data = FileSystem::ReadFileToString(m_filename.c_str());
+	if (!data || data->size() != static_cast<size_t>(info.st_size) || data->find('\0') != std::string::npos)
+		return false;
+
+	// SimpleIni silently skips broken lines. Reject them before a rewrite
+	// would permanently lose keys or move them into the previous section.
+	std::string_view text(*data);
+	if (text.starts_with("\xef\xbb\xbf"))
+		text.remove_prefix(3);
+	for (std::string_view line : StringUtil::SplitString(text, '\n'))
+	{
+		line = StringUtil::StripWhitespace(line);
+		if (line.empty() || line.front() == ';' || line.front() == '#')
+			continue;
+		if (line.front() == '[')
+		{
+			if (line.size() < 3 || line.find(']') != line.size() - 1)
+				return false;
+		}
+		else if (const auto eq = line.find('='); eq == 0 || eq == std::string_view::npos)
+		{
+			return false;
+		}
+	}
+	return m_ini.LoadData(data->data(), data->size()) == SI_OK;
+}
+#endif
+
+bool INISettingsInterface::Reload()
+{
+	m_save_on_destroy = false;
+	if (!FileSystem::FileExists(m_filename.c_str()))
+		return true;
+
+	// Read into a scratch copy first: a file that cannot be read must not leave this empty, because the next save would
+	// write that over the file.
+	if (!INISettingsInterface(m_filename).Load())
+		return false;
+
+	m_ini.Reset();
+	return Load();
+}
+
 bool INISettingsInterface::Save(Error* error)
 {
 	if (m_filename.empty())
@@ -102,7 +161,9 @@ bool INISettingsInterface::Save(Error* error)
 	if (fp)
 	{
 		err = m_ini.SaveFile(fp, false);
-		std::fclose(fp);
+		const bool failed = std::ferror(fp) != 0;
+		if (std::fclose(fp) != 0 || failed)
+			err = SI_FILE;
 
 		if (err != SI_OK)
 		{
@@ -127,6 +188,26 @@ bool INISettingsInterface::Save(Error* error)
 
 	m_dirty = false;
 	return true;
+}
+
+void INISettingsInterface::ApplyChanges(const INISettingsInterface& before, const INISettingsInterface& after)
+{
+	for (const INISettingsInterface* side : {&before, &after})
+	{
+		std::list<CSimpleIniA::Entry> sections;
+		side->m_ini.GetAllSections(sections);
+		for (const CSimpleIniA::Entry& section : sections)
+		{
+			std::list<CSimpleIniA::Entry> keys;
+			side->m_ini.GetAllKeys(section.pItem, keys);
+			for (const CSimpleIniA::Entry& key : keys)
+			{
+				const std::vector<std::string> value = after.GetStringList(section.pItem, key.pItem);
+				if (value != before.GetStringList(section.pItem, key.pItem))
+					SetStringList(section.pItem, key.pItem, value); // no value deletes the key
+			}
+		}
+	}
 }
 
 void INISettingsInterface::Clear()

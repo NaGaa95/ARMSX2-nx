@@ -215,24 +215,6 @@ const char* GpuProfileDetector::OverrideToConfigString(GpuProfileOverride value)
 	}
 }
 
-const char* GpuProfileDetector::OverrideToString(GpuProfileOverride value)
-{
-	switch (value)
-	{
-		case GpuProfileOverride::Mali:
-			return "Force Mali";
-		case GpuProfileOverride::Adreno:
-			return "Force Adreno";
-		case GpuProfileOverride::PowerVR:
-			return "Force PowerVR";
-		case GpuProfileOverride::Xclipse:
-			return "Force Xclipse";
-		case GpuProfileOverride::Auto:
-		default:
-			return "Auto";
-	}
-}
-
 const char* GpuProfileDetector::RuntimeProfileToString(RuntimeGpuProfile value)
 {
 	switch (value)
@@ -277,21 +259,6 @@ const char* GpuProfileDetector::ArchitectureToString(MobileGpuArchitecture value
 		case MobileGpuArchitecture::Unknown:
 		default:
 			return "Unknown";
-	}
-}
-
-u32 GpuProfileDetector::MaliValhallArch(MobileGpuArchitecture architecture)
-{
-	switch (architecture)
-	{
-		case MobileGpuArchitecture::MaliValhall1:
-			return 9;
-		case MobileGpuArchitecture::MaliValhall2:
-			return 10;
-		case MobileGpuArchitecture::MaliValhall3:
-			return 11;
-		default:
-			return 0;
 	}
 }
 

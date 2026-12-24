@@ -376,6 +376,8 @@ extern u8 eeFastForwardKind;
 
 void intUpdateCPUCycles();
 void intEventTest();
+bool intPrepareWord(u32 addr);
+void intCompleteWord(u32 loaded);
 void intSetBranch();
 
 // This is a special form of the interpreter's doBranch that is run from various
@@ -493,6 +495,7 @@ enum EE_EventType
 };
 
 extern void CPU_INT( EE_EventType n, s32 ecycle );
+extern void cpuSchedulePacingEvent(EE_EventType n, s32 delay);
 extern void CPU_SET_DMASTALL(EE_EventType n, bool set);
 extern uint intcInterrupt();
 extern uint dmacInterrupt();
@@ -547,6 +550,7 @@ extern void cpuTestIntsAfterStatusChange();
 // breakpoint code shared between interpreter and recompiler
 int isMemcheckNeeded(u32 pc);
 int isBreakpointNeeded(u32 addr);
+bool CheckEEDebugStop(u32 pc);
 
 ////////////////////////////////////////////////////////////////////
 // Exception Codes

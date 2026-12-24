@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Common.h"
+#include "DebugTools/PinePacket.h"
 #include "Vif.h"
 #include "Vif_Dma.h"
 #include "Vif_Dynarec.h"
@@ -432,7 +433,22 @@ int nVifUnpack(const u8* data)
 	const uint wl     = vifRegs.cycle.wl ? vifRegs.cycle.wl : 256;
 	const uint ret    = std::min(vif.vifpacketsize, vif.tag.size);
 	const bool isFill = (vifRegs.cycle.cl < wl);
-	s32        size   = ret << 2;
+	// Leave room for the words appended by nVifUnpackTail and vifFillFromDataEnd.
+	constexpr u32 payload = 256 * 16;
+	static_assert(sizeof(v.buffer) >= payload + 2 * sizeof(u32));
+	if (v.bSize > payload || ret > (payload - v.bSize) / sizeof(u32)) [[unlikely]]
+	{
+		Console.Warning("VIF%d UNPACK buffer overflow: offset %u, transfer %u words", idx, v.bSize, ret);
+		vif.pass = 0;
+		vif.tag.size = 0;
+		vif.cmd = 0;
+		vifRegs.num = 0;
+		v.bSize = 0;
+		return ret;
+	}
+	const s32 size = ret << 2;
+	if (idx && PinePacket::Active()) [[unlikely]]
+		PinePacket::Upload(data, size, vifRegs.code, vif.tag.addr, v.bSize, false);
 
 	if (ret == vif.tag.size) // Full Transfer
 	{

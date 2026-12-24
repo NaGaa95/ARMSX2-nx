@@ -83,6 +83,10 @@ public:
 	/// Temporarily pauses the stream, preventing it from requesting data.
 	virtual void SetPaused(bool paused);
 
+#ifdef ARMSX2_USE_OBOE
+	static void PollOboeError();
+#endif
+
 	void SetOutputVolume(u32 volume);
 
 	/// Hands one chunk (CHUNK_SIZE stereo frames) to the stream. Without stretching or expansion it is copied into the
@@ -164,6 +168,10 @@ private:
 	static std::unique_ptr<AudioStream> CreateSDLAudioStream(u32 sample_rate, const AudioStreamParameters& parameters,
 		bool stretch_enabled, Error* error);
 
+#ifdef ARMSX2_USE_OBOE
+	virtual void HandleOutputError() {}
+#endif
+
 	// Android low-latency backend (Oboe/AAudio). Defined in Host/OboeAudioStream.cpp.
 	static std::unique_ptr<AudioStream> CreateOboeAudioStream(u32 sample_rate, const AudioStreamParameters& parameters,
 		bool stretch_enabled, Error* error);
@@ -180,6 +188,8 @@ private:
 	void DestroyBuffer();
 
 	void InternalWriteFrames(const SampleType* samples, u32 num_frames);
+	/// One chunk into the ring without the stretcher, resampled when the nominal rate is not 1.0.
+	void WriteAtNominalRate(const SampleType* block);
 
 	void ExpandAllocate();
 
@@ -215,6 +225,10 @@ private:
 	u32 m_stretch_ok_count = 0;
 	// Set from the producer's side, read by the stretcher.
 	std::atomic<float> m_nominal_rate{1.0f};
+	// Without the stretcher: where the next output frame falls, in input frames from the start of the next
+	// chunk (-1 is the last frame of the one before, kept here).
+	double m_resample_pos = 0.0;
+	std::array<SampleType, MAX_OUTPUT_CHANNELS> m_resample_last = {};
 	float m_dynamic_target_usage = 0.0f;
 
 	u32 m_average_position = 0;

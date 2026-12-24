@@ -55,7 +55,7 @@ static const FormatHandler* GetFormatHandler(const std::string_view extension)
 {
 	for (const FormatHandler& handler : s_format_handlers)
 	{
-		if (StringUtil::Strncasecmp(extension.data(), handler.extension, extension.size()) == 0)
+		if (StringUtil::compareNoCase(extension, handler.extension))
 			return &handler;
 	}
 
@@ -195,6 +195,13 @@ static bool PNGCommonLoader(RGBA8Image* image, png_structp png_ptr, png_infop in
 	const u32 height = png_get_image_height(png_ptr, info_ptr);
 	const png_byte color_type = png_get_color_type(png_ptr, info_ptr);
 	const png_byte bit_depth = png_get_bit_depth(png_ptr, info_ptr);
+
+	// The number of pixels has to fit in 32 bits.
+	if (width >= 65536 || height >= 65536)
+	{
+		Console.Error("PNG dimensions too large: %ux%u", width, height);
+		return false;
+	}
 
 	// Read any color_type into 8bit depth, RGBA format.
 	// See http://www.libpng.org/pub/png/libpng-manual.txt

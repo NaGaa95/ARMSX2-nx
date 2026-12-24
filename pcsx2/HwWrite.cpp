@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Common.h"
+#include "GSPace.h"
 #include "Hardware.h"
 #include "Gif_Unit.h"
 #include "IopHw.h"
@@ -9,6 +10,7 @@
 #include "IopThread/IopThreadVm.h"
 
 #include "ps2/HwInternal.h"
+#include "DebugTools/PineTrace.h"
 #include "ps2/eeHwTraceLog.inl"
 
 #include "ps2/pgif.h"
@@ -97,6 +99,7 @@ void _hwWrite32( u32 mem, u32 value )
 					gifRegs.ctrl.write(value & 9);
 					if (gifRegs.ctrl.RST) {
 						GUNIT_LOG("GIF CTRL - Reset");
+						GSPace::CancelFinish();
 						gifUnit.Reset(true); // Should it reset gsSIGNAL?
 						//gifUnit.ResetRegs();
 					}
@@ -306,6 +309,9 @@ void _hwWrite8(u32 mem, u8 value)
 #endif
 	if (mem == SIO_TXFIFO)
 	{
+#if defined(PCSX2_DEVBUILD) && defined(ENABLE_PINE_DEBUGGER)
+		PineTrace::ConsoleByte(false, value);
+#endif
 		static bool last_char_was_cr = false;
 		
 		// skip the \n in \r\n

@@ -91,6 +91,8 @@ data class CpuSettings(
      *  on for a game that needs it, and it lives here so that value is kept when the app regenerates the
      *  game's settings file. Off by default. */
     val dynamicEeCycleRate: Boolean = false,
+    /** EmuCore/Speedhacks/DynamicPacing. Only the game's own file may override the database. */
+    val dynamicPacing: Boolean = false,
     /** EE/FPU clamp mode — 0 None / 1 Normal / 2 Extra / 3 Full / 4 Exact
      *  (PCSX2 default Normal). Unpacks to EmuCore/CPU/Recompiler
      *  fpuOverflow/fpuExtraOverflow/fpuFullMode/fpuExactMode.
@@ -326,6 +328,11 @@ data class EmuCoreSettings(
     /** EmuCore/HostFs — host: filesystem access in the VM, for ELF/homebrew and mods
      *  (e.g. modded Persona 3 FES). Per-game capable; applies on the next game boot. */
     val hostFs: Boolean = false,
+    /** EmuCore/CdvdPrecache — read the whole disc image into memory when a game boots, so the game
+     *  never waits on storage. A slow SD card can stall a disc read long enough to drop frames. Takes as
+     *  much memory as the image file; when the device runs short part way, the core gives the memory
+     *  back and reads from storage as before. Per-game capable; applies on the next game boot. */
+    val cdvdPrecache: Boolean = false,
     /** EmuCore/AutoTune — automatic performance tuning: when a game keeps missing frames, the core tries
      *  performance settings one at a time and keeps the ones that help, saved in the game's own settings
      *  (see [com.armsx2.config.AutoTuneStore]). Off by default. */
@@ -344,13 +351,10 @@ data class EmuCoreSettings(
      *  Kept in the model anyway so the toggle's description can state the real port rather
      *  than assuming the default. Editable in the INI for the rare case that needs it. */
     val pineSlot: Int = 28011,
-    /** EmuCore/EnableGameFixes — master switch that lets the GameDB apply each game's
-     *  curated compatibility gamefixes (e.g. VuAddSubHack, SkipMPEGHack). Defaults TRUE
-     *  to match upstream PCSX2 (Pcsx2Config.cpp EnableGameFixes = true) and trak's Mac:
-     *  Android was the outlier defaulting it false, which silently skipped every GameDB
-     *  CPU gamefix — that's what broke Valkyrie Profile 2 (needs VuAddSubHack; without it
-     *  the first VU0 program diverges and the EE derails to PC=0) and made Skip MPEG inert.
-     *  GameDB gamefixes are per-game curated, so on-by-default only helps compatibility. */
+    /** EmuCore/EnableGameFixes — lets the GameDB apply what it lists for a game: rounding and
+     *  clamping modes, speed hacks, game fixes and thread choices. Its graphics fixes and the
+     *  gamefix* settings below do not depend on it. On by default, as in PCSX2: without the
+     *  database's VuAddSubHack, for one, Valkyrie Profile 2 crashes. */
     val enableGameFixes: Boolean = true,
     /** EmuCore/Gamefixes/SoftwareRendererFMVHack. */
     val gamefixSoftwareRendererFmv: Boolean = false,
@@ -407,8 +411,9 @@ data class DisplaySettings(
     val antiBlur: Boolean = true,
     /** EmuCore/GS/disable_interlace_offset — disable interlace offset. Default off. */
     val disableInterlaceOffset: Boolean = false,
-    /** EmuCore/GS/SyncToHostRefreshRate — pace emulation to the host refresh. Default off. */
-    val syncToHostRefresh: Boolean = false,
+    /** EmuCore/GS/PanelSync — time the game to the screen's refresh. Default on. Replaces
+     *  EmuCore/GS/SyncToHostRefreshRate, which Android no longer uses. */
+    val panelSync: Boolean = true,
     /** EmuCore/GS/DisableFramebufferFetch — disable the framebuffer-fetch path. Default off. */
     val disableFramebufferFetch: Boolean = false,
     /** EmuCore/GS/DisableSwapChainPreRotation — leave the screen's rotation to the compositor instead
@@ -461,9 +466,6 @@ data class DisplaySettings(
     val disableShaderCache: Boolean = false,
     /** EmuCore/GS/HWAccurateAlphaTest — accurate hardware alpha test. PCSX2 default off. */
     val hwAccurateAlphaTest: Boolean = false,
-    /** EmuCore/GS/VsyncEnable — sync presentation to the display refresh (less
-     *  tearing/smoother, slightly higher latency). Applies on game restart. */
-    val vsyncEnable: Boolean = false,
 )
 
 /** Hardware and software renderer fixes, including the upscaling fixes (EmuCore/GS). Part of [Settings]. */
@@ -694,8 +696,8 @@ data class NetworkSettings(
     val dev9Dns2: String = "0.0.0.0",
     val dev9AutoMask: Boolean = true,
     val dev9AutoGateway: Boolean = true,
-    val dev9ModeDns1: String = "Auto",
-    val dev9ModeDns2: String = "Auto",
+    val dev9ModeDns1: String = "Internal",
+    val dev9ModeDns2: String = "None",
     /** DEV9/Eth/Hosts — hostname->IP overrides consulted by the INTERNAL DNS server
      *  (DNS mode = Internal). For private/fan servers that redirect specific hostnames. */
     val dev9EthHosts: List<Dev9HostMapping> = emptyList(),
@@ -776,24 +778,26 @@ data class GraphicsSettings(
      *  inserted into the Vulkan present path. Off unless the user both enables it AND
      *  supplies their own Lossless.dll: the interpolation shaders are read out of that
      *  file at runtime and nothing about them ships with ARMSX2. Vulkan on an Adreno 7xx or
-     *  newer, an Adreno 6xx on Turnip, or a Mali on malisx2, and absent entirely from the Play build. [lsfgMultiplier] is frames
+     *  newer, an Adreno 6xx on Turnip, or a Mali on malisx2. [lsfgMultiplier] is frames
      *  DISPLAYED per frame rendered, so 2 means one interpolated frame between each pair. */
     val lsfgEnabled: Boolean = false,
     val lsfgMultiplier: Int = 2,
     val lsfgDllPath: String = "",
-    /** EmuCore/GS/LsfgPerformance — LSFG 3.1p, a lighter shader family than 3.1. On by default:
-     *  this runs on a phone GPU that is already busy presenting the game, and the cheaper
-     *  pipeline is what makes frame generation pay for itself there. Falls back to 3.1 by itself
-     *  when the user's Lossless.dll predates 3.1p. */
+    /** EmuCore/GS/LsfgPerformance — LSFG 4 only: measure motion at a smaller size and one level
+     *  fewer. On by default, because this runs on a phone GPU that is already busy presenting the
+     *  game. LSFG 3.1 always runs its light shaders, 3.1p. */
     val lsfgPerformance: Boolean = true,
     /** EmuCore/GS/LsfgFp16 — LSFG's half-precision shader family, which phone GPUs run about
-     *  twice as fast. Off by default: it needs shaderFloat16 on the Vulkan device, which is only
-     *  asked for while this is on (so turning it on takes effect when the next game starts), and
-     *  drivers vary with fp16. The overlay's LSFG line says "fp16" while it is running. */
-    val lsfgFp16: Boolean = false,
-    /** EmuCore/GS/LsfgFlowScale — optical-flow resolution, as a PERCENTAGE of the presented
-     *  image (25..100). Lower is cheaper and blurrier. The native side inverts it: the library
-     *  takes a divisor, so 25% becomes 4.0. See GSLsfg.cpp. */
+     *  twice as fast. On by default, as in ARMSX3. It needs shaderFloat16 on the Vulkan device,
+     *  which is only asked for while this is on (so a change takes effect when the next game
+     *  starts). The overlay's LSFG line says "fp16" while it is running. */
+    val lsfgFp16: Boolean = true,
+    /** EmuCore/GS/LsfgModel — 0 = LSFG 3.1, 1 = LSFG 4. LSFG 4 needs a Lossless.dll from Lossless
+     *  Scaling 3.3 or later; with an older one the core runs LSFG 3.1. */
+    val lsfgModel: Int = 0,
+    /** EmuCore/GS/LsfgFlowScale — optical-flow resolution, as a PERCENTAGE of the image frames are
+     *  generated from (25..100). Lower is cheaper and blurrier. 100 is automatic: the native side
+     *  picks it by the game's resolution. */
     val lsfgFlowScale: Int = 100,
     /** EmuCore/GS/LsfgTargetRate — target OUTPUT rate in Hz for the adaptive pacer; 0 holds
      *  [lsfgMultiplier] fixed.
@@ -967,12 +971,17 @@ data class Settings(
         else NativeApp.setSetting(section, key, type, value)
     }
 
-    /** Push every field into emucore via NativeApp.setSetting + commit. */
-    fun applyTo() {
+    /** Push every field into emucore via NativeApp.setSetting + commit. The start of a game and every change
+     *  of a setting while it runs come through here, and all must put the same card in slot 1. */
+    fun applyTo() = withOwnCard().pushFields()
+
+    private fun pushFields() {
         // Speedhacks
         put("EmuCore/Speedhacks", "EECycleRate", "int", cpu.eeCycleRate.toString())
         put("EmuCore/Speedhacks", "EECycleSkip", "int", cpu.eeCycleSkip.toString())
         put("EmuCore/Speedhacks", "DynamicEECycleRate", "bool", cpu.dynamicEeCycleRate.toString())
+        // Include in per-game exports and GameDB claims, never in the live base layer.
+        if (emitSink != null) put("EmuCore/Speedhacks", "DynamicPacing", "bool", cpu.dynamicPacing.toString())
         // EE/FPU + VU clamping (recompiler accuracy). Each mode unpacks to the
         // PCSX2 bit flags below. Needs a recompiler reset (commitSettings /
         // game restart) to take effect.
@@ -1003,28 +1012,9 @@ data class Settings(
         put("EmuCore/Speedhacks", "vuNeonFusions", "bool", cpu.vuNeonFusions.toString())
         put("EmuCore/Speedhacks", "vuDeferredWrites", "bool", cpu.vuDeferredWrites.toString())
         put("EmuCore/Speedhacks", "vuSkipStallSim", "bool", cpu.vuSkipStallSim.toString())
-        // GS frame limit. The setting key is persisted (read by runVMThread
-        // after Initialize so cold starts honor the preference) AND the live
-        // limiter mode is poked via speedhackLimitermode so toggling in-game
-        // takes effect immediately. 0 = Nominal (capped at native rate),
-        // 3 = Unlimited.
+        // Read at boot. A live limiter edit is handled by InGameOverlay, so an
+        // unrelated settings reload cannot replace a held or latched speed.
         put("EmuCore/GS", "FrameLimitEnable", "bool", frameLimit.frameLimitEnable.toString())
-        // Preserve an active fast-forward / slow-down latch, exactly as the in-game overlay's
-        // own frame-limit path does (MainActivityRuntime). Forcing 0/3 unconditionally here
-        // clobbered Turbo on ANY settings apply while fast-forward was engaged — and since
-        // fastForwardToggleActive stayed true, the UI kept reporting "Fast Forward ON" with
-        // the emulator back at nominal speed. Frame-limit-off masked the bug: that path IS
-        // mode 3, so re-asserting it changed nothing, which is why users saw "frame limit off
-        // fast-forwards but fast-forward doesn't".
-        if (emitSink == null) {
-            NativeApp.speedhackLimitermode(
-                when {
-                    MainActivityRuntime.fastForwardToggleActive -> MainActivityRuntime.ffLimiterMode()
-                    MainActivityRuntime.slowDownToggleActive -> 2
-                    else -> if (frameLimit.frameLimitEnable) 0 else 3
-                }
-            )
-        }
         // Framerate/NominalScalar — custom speed / FPS cap as a fraction of
         // native. commitSettings → ApplySettings → CheckForEmulationSpeedConfigChanges
         // → UpdateTargetSpeed picks this up live. Clamp mirrors emucore's
@@ -1080,6 +1070,7 @@ data class Settings(
         put("EmuCore", "EnableNoInterlacingPatches", "bool", emuCore.enableNoInterlacingPatches.toString())
         put("EmuCore", "EnableFastBoot", "bool", emuCore.enableFastBoot.toString())
         put("EmuCore", "HostFs", "bool", emuCore.hostFs.toString())
+        put("EmuCore", "CdvdPrecache", "bool", emuCore.cdvdPrecache.toString())
         put("EmuCore", "AutoTune", "bool", emuCore.autoTune.toString())
         put("Achievements", "Enabled", "bool", emuCore.achievements.enabled.toString())
         put("Achievements", "ChallengeMode", "bool", emuCore.achievements.hardcore.toString())
@@ -1144,11 +1135,11 @@ data class Settings(
         put("DEV9/Eth", "Mask", "string", network.dev9Mask.ifEmpty { "0.0.0.0" })
         put("DEV9/Eth", "Gateway", "string", network.dev9Gateway.ifEmpty { "0.0.0.0" })
         put("DEV9/Eth", "DNS1", "string", network.dev9Dns1.ifEmpty { "0.0.0.0" })
-        put("DEV9/Eth", "DNS2", "string", network.dev9Dns2.ifEmpty { "0.0.0.0" })
+        put("DEV9/Eth", "DNS2", "string", if (network.dev9ModeDns2 == "None" || network.dev9ModeDns2.isEmpty()) "0.0.0.0" else network.dev9Dns2.ifEmpty { "0.0.0.0" })
         put("DEV9/Eth", "AutoMask", "bool", network.dev9AutoMask.toString())
         put("DEV9/Eth", "AutoGateway", "bool", network.dev9AutoGateway.toString())
-        put("DEV9/Eth", "ModeDNS1", "string", network.dev9ModeDns1.ifEmpty { "Auto" })
-        put("DEV9/Eth", "ModeDNS2", "string", network.dev9ModeDns2.ifEmpty { "Auto" })
+        put("DEV9/Eth", "ModeDNS1", "string", network.dev9ModeDns1.ifEmpty { "Internal" })
+        put("DEV9/Eth", "ModeDNS2", "string", if (network.dev9ModeDns2 == "None") "Manual" else network.dev9ModeDns2.ifEmpty { "Manual" })
         // Internal-DNS host overrides. Count gates how many Host{i} sections the core reads.
         put("DEV9/Eth/Hosts", "Count", "int", network.dev9EthHosts.size.toString())
         network.dev9EthHosts.forEachIndexed { i, h ->
@@ -1409,6 +1400,7 @@ data class Settings(
                 enableNoInterlacingPatches = boolAt("EmuCore/EnableNoInterlacingPatches") ?: this.emuCore.enableNoInterlacingPatches,
                 enableFastBoot = boolAt("EmuCore/EnableFastBoot") ?: this.emuCore.enableFastBoot,
                 hostFs = boolAt("EmuCore/HostFs") ?: this.emuCore.hostFs,
+                cdvdPrecache = boolAt("EmuCore/CdvdPrecache") ?: this.emuCore.cdvdPrecache,
                 autoTune = boolAt("EmuCore/AutoTune") ?: this.emuCore.autoTune,
                 achievements = AchievementsSettings(
                 enabled = boolAt("Achievements/Enabled") ?: this.emuCore.achievements.enabled,
@@ -1454,12 +1446,12 @@ data class Settings(
                 vu1RoundMode = intAt("EmuCore/CPU/VU1.Roundmode") ?: this.emuCore.vu1RoundMode,
             ),
             display = this.display.copy(
-                vsyncEnable = boolAt("EmuCore/GS/VsyncEnable") ?: this.display.vsyncEnable,
                 screenOffsets = boolAt("EmuCore/GS/pcrtc_offsets") ?: this.display.screenOffsets,
                 showOverscan = boolAt("EmuCore/GS/pcrtc_overscan") ?: this.display.showOverscan,
                 antiBlur = boolAt("EmuCore/GS/pcrtc_antiblur") ?: this.display.antiBlur,
                 disableInterlaceOffset = boolAt("EmuCore/GS/disable_interlace_offset") ?: this.display.disableInterlaceOffset,
-                syncToHostRefresh = boolAt("EmuCore/GS/SyncToHostRefreshRate") ?: this.display.syncToHostRefresh,
+                panelSync = boolAt("EmuCore/GS/PanelSync") ?: boolAt("EmuCore/GS/SyncToHostRefreshRate")?.not()
+                    ?: this.display.panelSync,
                 disableFramebufferFetch = boolAt("EmuCore/GS/DisableFramebufferFetch") ?: this.display.disableFramebufferFetch,
                 disableSwapChainPreRotation = boolAt("EmuCore/GS/DisableSwapChainPreRotation") ?: this.display.disableSwapChainPreRotation,
                 hwRov = boolAt("EmuCore/GS/HWROV") ?: this.display.hwRov,
@@ -1588,7 +1580,11 @@ data class Settings(
                 dev9AutoMask = boolAt("DEV9/Eth/AutoMask") ?: this.network.dev9AutoMask,
                 dev9AutoGateway = boolAt("DEV9/Eth/AutoGateway") ?: this.network.dev9AutoGateway,
                 dev9ModeDns1 = strAt("DEV9/Eth/ModeDNS1") ?: this.network.dev9ModeDns1,
-                dev9ModeDns2 = strAt("DEV9/Eth/ModeDNS2") ?: this.network.dev9ModeDns2,
+                dev9ModeDns2 = when {
+                    strAt("DEV9/Eth/ModeDNS2") == "Manual" &&
+                        strAt("DEV9/Eth/DNS2") == "0.0.0.0" -> "None"
+                    else -> strAt("DEV9/Eth/ModeDNS2") ?: this.network.dev9ModeDns2
+                },
                 // Internal-DNS host overrides — Count gates Host{i} sections. "ARMSX2" is the
                 // Desc every entry was written with before entries had names, so it reads as none.
                 dev9EthHosts = run {
@@ -1637,6 +1633,7 @@ data class Settings(
                 lsfgDllPath = strAt("EmuCore/GS/LsfgDllPath") ?: this.graphics.lsfgDllPath,
                 lsfgPerformance = boolAt("EmuCore/GS/LsfgPerformance") ?: this.graphics.lsfgPerformance,
                 lsfgFp16 = boolAt("EmuCore/GS/LsfgFp16") ?: this.graphics.lsfgFp16,
+                lsfgModel = intAt("EmuCore/GS/LsfgModel") ?: this.graphics.lsfgModel,
                 lsfgFlowScale = intAt("EmuCore/GS/LsfgFlowScale") ?: this.graphics.lsfgFlowScale,
                 lsfgTargetRate = intAt("EmuCore/GS/LsfgTargetRate") ?: this.graphics.lsfgTargetRate,
                 shaderChainParams = strAt("EmuCore/GS/ShaderChainParams")?.let { raw ->
@@ -1695,6 +1692,7 @@ data class Settings(
      *  No-op when there is neither. */
     fun writeGameSettingsIni(global: Settings, serial: String? = null, claimsFor: String? = serial) {
         synchronized(gameIniExportLock) {
+            if (!ConfigStore.canExport(claimsFor ?: MainActivityRuntime.currentGame.value?.settingsKey)) return
             // With a running VM the target is the current game (gameIniBeginWrite). With no VM — a
             // per-game Reset done from the library — pass [serial] to locate the file directly;
             // false there means no stale override file exists, so there is nothing to rewrite.
@@ -1706,6 +1704,28 @@ data class Settings(
         }
     }
 
+    internal fun changesOnlyDynamicPacing(previous: Settings): Boolean =
+        cpu.dynamicPacing != previous.cpu.dynamicPacing &&
+            copy(cpu = cpu.copy(dynamicPacing = previous.cpu.dynamicPacing)) == previous
+
+    /** Write the stored game settings before queuing the CPU thread's reload. For a pacing
+     *  switch, the reload applies just that setting. A full [applyTo] would also reissue the
+     *  nominal speed while the player might be holding fast-forward. */
+    internal fun applyToRunningGame(serial: String, pacingOnly: Boolean = false, base: Settings = this) {
+        val running = MainActivityRuntime.currentGame.value?.settingsKey
+        if (running != null && running != serial) {
+            // A different game's library page can be open over a paused game.
+            writeGameSettingsIni(ConfigStore.loadGlobal(), serial)
+            return
+        }
+        // The core takes the disc in the drive for the running game. After a swap that can be another
+        // game's disc, whose file these settings must not go into: name this game's file instead.
+        val named = serial.takeIf { running != null && com.armsx2.ui.emulation.DiscSwap.otherGameInDrive }
+        writeGameSettingsIni(ConfigStore.loadGlobal(), named, claimsFor = serial)
+        NativeApp.reloadGameSettingsLayer(pacingOnly)
+        if (!pacingOnly) base.applyTo()
+    }
+
     /** [writeGameSettingsIni] for a game about to boot. Its file cannot be named yet, because the
      *  name carries the disc CRC, so the native side holds the result and writes it just before
      *  the core loads the file (VMManager::UpdateGameSettingsLayer). Without this, a game whose
@@ -1713,6 +1733,10 @@ data class Settings(
      *  database overwrote every one of those settings it also sets. */
     fun stageGameSettingsIni(global: Settings, serial: String) {
         synchronized(gameIniExportLock) {
+            if (!ConfigStore.canExport(serial)) {
+                NativeApp.gameIniClearStage()
+                return
+            }
             if (!NativeApp.gameIniBeginStage(serial)) return
             streamGameSettingsIni(global, serial)
             NativeApp.gameIniCommitWrite()
@@ -1748,13 +1772,26 @@ data class Settings(
         }
     }
 
+    /** Whether the game [serial], by default the started one, has a memory card of its own in slot 1. Earlier
+     *  versions had a switch that gives each game a card named by its serial (the core makes and formats it at
+     *  boot). No screen shows it any more, but whoever turned it on has their saves on those cards. It counts only
+     *  for a game still on the factory-default card: one assigned by hand, for all games or for this one, must stay. */
+    internal fun hasOwnCard(serial: String? = MainActivityRuntime.cardSerial): Boolean =
+        !serial.isNullOrBlank() && MainActivityRuntime.prefs.getBoolean("memcard.perGame", false) &&
+            system.memoryCardSlot1Filename.equals("mcd001.ps2", ignoreCase = true)
+
+    /** These settings with the game's own memory card in slot 1, if it has one ([hasOwnCard]). */
+    internal fun withOwnCard(serial: String? = MainActivityRuntime.cardSerial): Settings =
+        if (!hasOwnCard(serial)) this
+        else copy(system = system.copy(memoryCardSlot1Filename = "$serial.ps2", memoryCardSlot1Enabled = true))
+
     /** Every key [applyTo] persists, as "section/key" to value, without writing any of them. */
     internal fun emittedKeys(): LinkedHashMap<String, String> {
         val out = LinkedHashMap<String, String>()
         val outer = emitSink
         emitSink = { section, key, _, value -> out["$section/$key"] = value }
         try {
-            applyTo()
+            pushFields()
         } finally {
             emitSink = outer
         }
@@ -1819,6 +1856,7 @@ data class Settings(
         put("EmuCore/GS", "LsfgDllPath", "string", graphics.lsfgDllPath)
         put("EmuCore/GS", "LsfgPerformance", "bool", graphics.lsfgPerformance.toString())
         put("EmuCore/GS", "LsfgFp16", "bool", graphics.lsfgFp16.toString())
+        put("EmuCore/GS", "LsfgModel", "int", graphics.lsfgModel.coerceIn(0, 1).toString())
         // Clamped to the same 25..100 the native side enforces. A value outside it would be
         // coerced there anyway, and the two disagreeing is how a slider ends up looking stuck.
         put("EmuCore/GS", "LsfgFlowScale", "int", graphics.lsfgFlowScale.coerceIn(25, 100).toString())
@@ -1858,7 +1896,6 @@ data class Settings(
         put("EmuCore/GS", "OsdScale", "int", osd.osdScale.coerceIn(25, 500).toString())
         put("EmuCore/GS", "OsdColor", "int", (osd.osdColor and 0xFFFFFF).toString())
         put("EmuCore/GS", "OsdPerformancePos", "int", osd.osdPosition.coerceIn(0, 9).toString())
-        put("EmuCore/GS", "VsyncEnable", "bool", display.vsyncEnable.toString())
         put("EmuCore/GS", "OsdShowVPS", "bool", osd.osdShowVps.toString())
         put("EmuCore/GS", "OsdShowSpeed", "bool", osd.osdShowSpeed.toString())
         put("EmuCore/GS", "OsdShowCPU", "bool", osd.osdShowCpu.toString())
@@ -1877,7 +1914,7 @@ data class Settings(
         put("EmuCore/GS", "pcrtc_overscan", "bool", display.showOverscan.toString())
         put("EmuCore/GS", "pcrtc_antiblur", "bool", display.antiBlur.toString())
         put("EmuCore/GS", "disable_interlace_offset", "bool", display.disableInterlaceOffset.toString())
-        put("EmuCore/GS", "SyncToHostRefreshRate", "bool", display.syncToHostRefresh.toString())
+        put("EmuCore/GS", "PanelSync", "bool", display.panelSync.toString())
         put("EmuCore/GS", "DisableFramebufferFetch", "bool", display.disableFramebufferFetch.toString())
         put("EmuCore/GS", "DisableSwapChainPreRotation", "bool", display.disableSwapChainPreRotation.toString())
         put("EmuCore/GS", "HWROV", "bool", display.hwRov.toString())
@@ -1922,9 +1959,8 @@ data class Settings(
         // Skip-draw is a UserHack (gated by the master toggle below).
         put("EmuCore/GS", "UserHacks_SkipDraw_Start", "int", hwFixes.skipDrawStart.coerceAtLeast(0).toString())
         put("EmuCore/GS", "UserHacks_SkipDraw_End", "int", hwFixes.skipDrawEnd.coerceAtLeast(0).toString())
-        // Master hardware-fixes toggle. Auto-enables when ANY individual hack is
-        // non-default so the user doesn't have to flip it; PCSX2 masks every
-        // UserHacks_* key when this is off (GSOptions::MaskUserHacks).
+        // Android's individual controls are independent of the group override.
+        put("EmuCore/GS", "AndroidIndividualHardwareFixes", "bool", "true")
         put("EmuCore/GS", "UserHacks", "bool", anyUserHackEnabled().toString())
         put("EmuCore/GS", "UserHacks_AutoFlushLevel", "int", hwFixes.autoFlush.coerceIn(0, 2).toString())
         put("EmuCore/GS", "UserHacks_HalfPixelOffset", "int", hwFixes.halfPixelOffset.coerceIn(0, 5).toString())
@@ -1932,7 +1968,7 @@ data class Settings(
         put("EmuCore/GS", "UserHacks_TextureInsideRt", "int", hwFixes.textureInsideRt.coerceIn(0, 2).toString())
         put("EmuCore/GS", "UserHacks_native_scaling", "int", hwFixes.nativeScaling.coerceIn(0, 4).toString())
         put("EmuCore/GS", "UserHacks_round_sprite_offset", "int", hwFixes.roundSprite.coerceIn(0, 2).toString())
-        put("EmuCore/GS", "UserHacks_BilinearHack", "int", hwFixes.bilinearUpscale.coerceIn(0, 3).toString())
+        put("EmuCore/GS", "UserHacks_BilinearHack", "int", (hwFixes.bilinearUpscale.takeIf { it in 0..2 } ?: 0).toString())
         put("EmuCore/GS", "UserHacks_GPUTargetCLUTMode", "int", hwFixes.gpuTargetClut.coerceIn(0, 2).toString())
         put("EmuCore/GS", "UserHacks_CPUSpriteRenderBW", "int", hwFixes.cpuSpriteRenderBw.coerceIn(0, 3).toString())
         put("EmuCore/GS", "UserHacks_CPUSpriteRenderLevel", "int", hwFixes.cpuSpriteRenderLevel.coerceIn(0, 5).toString())
@@ -1966,24 +2002,15 @@ data class Settings(
         put("EmuCore/GS", "AndroidGpuProfileOverride", "string", gpuProfileStr)
     }
 
-    /** True when any hardware/upscaling fix is non-default — used to auto-enable
-     *  the UserHacks master so individual hacks aren't silently masked off. */
-    internal fun anyUserHackEnabled(): Boolean =
-        hwFixes.manualUserHacks ||
-            hwFixes.autoFlush != 0 || hwFixes.halfPixelOffset != 0 || hwFixes.limit24BitDepth != 0 ||
-            hwFixes.textureInsideRt != 0 || hwFixes.nativeScaling != 0 || hwFixes.roundSprite != 0 ||
-            hwFixes.bilinearUpscale != 0 || hwFixes.gpuTargetClut != 0 || hwFixes.cpuSpriteRenderBw != 0 ||
-            hwFixes.cpuSpriteRenderLevel != 0 || hwFixes.cpuClutRender != 0 ||
-            hwFixes.textureOffsetX != 0 || hwFixes.textureOffsetY != 0 ||
-            hwFixes.alignSprite || hwFixes.mergeSprite || hwFixes.forceEvenSpritePosition || hwFixes.unscaledPaletteDraw ||
-            hwFixes.gpuPaletteConversion || hwFixes.cpuFramebufferConversion || hwFixes.readTargetsWhenClosing ||
-            hwFixes.disableDepthEmulation || hwFixes.disablePartialInvalidation || hwFixes.disableSafeFeatures ||
-            hwFixes.disableRenderFixes || hwFixes.preloadFrameData || hwFixes.estimateTextureRegion || hwFixes.drawBuffering ||
-            hwFixes.skipDrawStart != 0 || hwFixes.skipDrawEnd != 0
+    /** Explicit group suppression of automatic hardware fixes. */
+    internal fun anyUserHackEnabled(): Boolean = hwFixes.manualUserHacks
+
+    internal fun toGlobalJson(): JSONObject = toJson().apply { remove("dynamicPacing") }
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("eeCycleRate", cpu.eeCycleRate)
         put("dynamicEeCycleRate", cpu.dynamicEeCycleRate)
+        put("dynamicPacing", cpu.dynamicPacing)
         put("eeCycleSkip", cpu.eeCycleSkip)
         put("eeClampMode", cpu.eeClampMode)
         put("vuClampMode", cpu.vuClampMode)
@@ -2038,6 +2065,7 @@ data class Settings(
         put("enableNoInterlacingPatches", emuCore.enableNoInterlacingPatches)
         put("enableFastBoot", emuCore.enableFastBoot)
         put("hostFs", emuCore.hostFs)
+        put("cdvdPrecache", emuCore.cdvdPrecache)
         put("autoTune", emuCore.autoTune)
         put("achievementsEnabled", emuCore.achievements.enabled)
         put("achievementsHardcore", emuCore.achievements.hardcore)
@@ -2082,7 +2110,7 @@ data class Settings(
         put("showOverscan", display.showOverscan)
         put("antiBlur", display.antiBlur)
         put("disableInterlaceOffset", display.disableInterlaceOffset)
-        put("syncToHostRefresh", display.syncToHostRefresh)
+        put("panelSync", display.panelSync)
         put("disableFramebufferFetch", display.disableFramebufferFetch)
         put("disableSwapChainPreRotation", display.disableSwapChainPreRotation)
         put("hwRov", display.hwRov)
@@ -2194,6 +2222,7 @@ data class Settings(
         put("lsfgDllPath", graphics.lsfgDllPath)
         put("lsfgPerformance", graphics.lsfgPerformance)
         put("lsfgFp16", graphics.lsfgFp16)
+        put("lsfgModel", graphics.lsfgModel)
         put("lsfgFlowScale", graphics.lsfgFlowScale)
         put("lsfgTargetRate", graphics.lsfgTargetRate)
         put("casMode", graphics.casMode)
@@ -2211,7 +2240,6 @@ data class Settings(
         put("osdScale", osd.osdScale)
         put("osdColor", osd.osdColor)
         put("osdPosition", osd.osdPosition)
-        put("vsyncEnable", display.vsyncEnable)
         put("osdShowVps", osd.osdShowVps)
         put("osdShowSpeed", osd.osdShowSpeed)
         put("osdShowCpu", osd.osdShowCpu)
@@ -2282,6 +2310,9 @@ data class Settings(
          *  thread can be saving settings. */
         private val gameIniExportLock = Any()
 
+        /** Run [write], which loads and saves a game's settings file, while no export does the same. */
+        internal fun <T> holdingGameIni(write: () -> T): T = synchronized(gameIniExportLock) { write() }
+
         @JvmStatic
         internal var emitSink: ((String, String, String, String) -> Unit)?
             get() = emitSinkLocal.get()
@@ -2344,6 +2375,7 @@ data class Settings(
                     eeCycleRate = json.optInt("eeCycleRate", def.cpu.eeCycleRate),
                     eeCycleSkip = json.optInt("eeCycleSkip", def.cpu.eeCycleSkip),
                     dynamicEeCycleRate = json.optBoolean("dynamicEeCycleRate", def.cpu.dynamicEeCycleRate),
+                    dynamicPacing = json.optBoolean("dynamicPacing", def.cpu.dynamicPacing),
                     eeClampMode = json.optInt("eeClampMode", def.cpu.eeClampMode),
                     vuClampMode = json.optInt("vuClampMode", def.cpu.vuClampMode),
                     vu1ClampMode = json.optInt("vu1ClampMode", def.cpu.vu1ClampMode),
@@ -2404,6 +2436,7 @@ data class Settings(
                     enableNoInterlacingPatches = json.optBoolean("enableNoInterlacingPatches", def.emuCore.enableNoInterlacingPatches),
                     enableFastBoot = json.optBoolean("enableFastBoot", def.emuCore.enableFastBoot),
                     hostFs = json.optBoolean("hostFs", def.emuCore.hostFs),
+                    cdvdPrecache = json.optBoolean("cdvdPrecache", def.emuCore.cdvdPrecache),
                     autoTune = json.optBoolean("autoTune", def.emuCore.autoTune),
                     achievements = AchievementsSettings(
                     enabled = json.optBoolean("achievementsEnabled", def.emuCore.achievements.enabled),
@@ -2452,7 +2485,7 @@ data class Settings(
                     showOverscan = json.optBoolean("showOverscan", def.display.showOverscan),
                     antiBlur = json.optBoolean("antiBlur", def.display.antiBlur),
                     disableInterlaceOffset = json.optBoolean("disableInterlaceOffset", def.display.disableInterlaceOffset),
-                    syncToHostRefresh = json.optBoolean("syncToHostRefresh", def.display.syncToHostRefresh),
+                    panelSync = json.optBoolean("panelSync", def.display.panelSync),
                     disableFramebufferFetch = json.optBoolean("disableFramebufferFetch", def.display.disableFramebufferFetch),
                     disableSwapChainPreRotation = json.optBoolean("disableSwapChainPreRotation", def.display.disableSwapChainPreRotation),
                     hwRov = json.optBoolean("hwRov", def.display.hwRov),
@@ -2470,7 +2503,6 @@ data class Settings(
                     "hwAccurateAlphaTest",
                     json.optBoolean("hwAat", def.display.hwAccurateAlphaTest),
                 ),
-                    vsyncEnable = json.optBoolean("vsyncEnable", def.display.vsyncEnable),
                 ),
                 hwFixes = HwFixesSettings(
                     skipDrawStart = json.optInt("skipDrawStart", def.hwFixes.skipDrawStart),
@@ -2613,6 +2645,7 @@ data class Settings(
                     lsfgDllPath = json.optString("lsfgDllPath", def.graphics.lsfgDllPath),
                     lsfgPerformance = json.optBoolean("lsfgPerformance", def.graphics.lsfgPerformance),
                     lsfgFp16 = json.optBoolean("lsfgFp16", def.graphics.lsfgFp16),
+                    lsfgModel = json.optInt("lsfgModel", def.graphics.lsfgModel),
                     lsfgFlowScale = json.optInt("lsfgFlowScale", def.graphics.lsfgFlowScale),
                     lsfgTargetRate = json.optInt("lsfgTargetRate", def.graphics.lsfgTargetRate),
                     casMode = json.optInt("casMode", def.graphics.casMode),
@@ -2662,6 +2695,7 @@ data class Settings(
             val j = JSONObject()
             if (current.cpu.eeCycleRate         != base.cpu.eeCycleRate)         j.put("eeCycleRate", current.cpu.eeCycleRate)
             if (current.cpu.dynamicEeCycleRate  != base.cpu.dynamicEeCycleRate)  j.put("dynamicEeCycleRate", current.cpu.dynamicEeCycleRate)
+            if (current.cpu.dynamicPacing      != base.cpu.dynamicPacing)      j.put("dynamicPacing", current.cpu.dynamicPacing)
             if (current.cpu.eeCycleSkip         != base.cpu.eeCycleSkip)         j.put("eeCycleSkip", current.cpu.eeCycleSkip)
             if (current.cpu.eeClampMode         != base.cpu.eeClampMode)         j.put("eeClampMode", current.cpu.eeClampMode)
             if (current.cpu.vuClampMode         != base.cpu.vuClampMode)         j.put("vuClampMode", current.cpu.vuClampMode)
@@ -2716,6 +2750,7 @@ data class Settings(
             if (current.emuCore.enableNoInterlacingPatches != base.emuCore.enableNoInterlacingPatches) j.put("enableNoInterlacingPatches", current.emuCore.enableNoInterlacingPatches)
             if (current.emuCore.enableFastBoot != base.emuCore.enableFastBoot) j.put("enableFastBoot", current.emuCore.enableFastBoot)
             if (current.emuCore.hostFs != base.emuCore.hostFs) j.put("hostFs", current.emuCore.hostFs)
+            if (current.emuCore.cdvdPrecache != base.emuCore.cdvdPrecache) j.put("cdvdPrecache", current.emuCore.cdvdPrecache)
             if (current.emuCore.autoTune != base.emuCore.autoTune) j.put("autoTune", current.emuCore.autoTune)
             if (current.emuCore.achievements.enabled != base.emuCore.achievements.enabled) j.put("achievementsEnabled", current.emuCore.achievements.enabled)
             if (current.emuCore.achievements.hardcore != base.emuCore.achievements.hardcore) j.put("achievementsHardcore", current.emuCore.achievements.hardcore)
@@ -2758,7 +2793,7 @@ data class Settings(
             if (current.display.showOverscan         != base.display.showOverscan)         j.put("showOverscan", current.display.showOverscan)
             if (current.display.antiBlur             != base.display.antiBlur)             j.put("antiBlur", current.display.antiBlur)
             if (current.display.disableInterlaceOffset != base.display.disableInterlaceOffset) j.put("disableInterlaceOffset", current.display.disableInterlaceOffset)
-            if (current.display.syncToHostRefresh    != base.display.syncToHostRefresh)    j.put("syncToHostRefresh", current.display.syncToHostRefresh)
+            if (current.display.panelSync            != base.display.panelSync)            j.put("panelSync", current.display.panelSync)
             if (current.display.disableFramebufferFetch != base.display.disableFramebufferFetch) j.put("disableFramebufferFetch", current.display.disableFramebufferFetch)
             if (current.display.disableSwapChainPreRotation != base.display.disableSwapChainPreRotation) j.put("disableSwapChainPreRotation", current.display.disableSwapChainPreRotation)
             if (current.display.hwRov != base.display.hwRov) j.put("hwRov", current.display.hwRov)
@@ -2869,6 +2904,7 @@ data class Settings(
             if (current.graphics.lsfgDllPath         != base.graphics.lsfgDllPath)         j.put("lsfgDllPath", current.graphics.lsfgDllPath)
             if (current.graphics.lsfgPerformance     != base.graphics.lsfgPerformance)     j.put("lsfgPerformance", current.graphics.lsfgPerformance)
             if (current.graphics.lsfgFp16            != base.graphics.lsfgFp16)            j.put("lsfgFp16", current.graphics.lsfgFp16)
+            if (current.graphics.lsfgModel           != base.graphics.lsfgModel)           j.put("lsfgModel", current.graphics.lsfgModel)
             if (current.graphics.lsfgFlowScale       != base.graphics.lsfgFlowScale)       j.put("lsfgFlowScale", current.graphics.lsfgFlowScale)
             if (current.graphics.lsfgTargetRate      != base.graphics.lsfgTargetRate)      j.put("lsfgTargetRate", current.graphics.lsfgTargetRate)
             if (current.graphics.casMode             != base.graphics.casMode)             j.put("casMode", current.graphics.casMode)
@@ -2886,7 +2922,6 @@ data class Settings(
             if (current.osd.osdScale != base.osd.osdScale) j.put("osdScale", current.osd.osdScale)
             if (current.osd.osdColor != base.osd.osdColor) j.put("osdColor", current.osd.osdColor)
             if (current.osd.osdPosition != base.osd.osdPosition) j.put("osdPosition", current.osd.osdPosition)
-            if (current.display.vsyncEnable != base.display.vsyncEnable) j.put("vsyncEnable", current.display.vsyncEnable)
             if (current.osd.osdShowVps != base.osd.osdShowVps) j.put("osdShowVps", current.osd.osdShowVps)
             if (current.osd.osdShowSpeed != base.osd.osdShowSpeed) j.put("osdShowSpeed", current.osd.osdShowSpeed)
             if (current.osd.osdShowCpu != base.osd.osdShowCpu) j.put("osdShowCpu", current.osd.osdShowCpu)
@@ -2938,6 +2973,7 @@ data class Settings(
             cpu = CpuSettings(
                 eeCycleRate = if (overrides.has("eeCycleRate")) overrides.getInt("eeCycleRate") else base.cpu.eeCycleRate,
                 dynamicEeCycleRate = if (overrides.has("dynamicEeCycleRate")) overrides.getBoolean("dynamicEeCycleRate") else base.cpu.dynamicEeCycleRate,
+                dynamicPacing = overrides.optBoolean("dynamicPacing", false),
                 eeCycleSkip = if (overrides.has("eeCycleSkip")) overrides.getInt("eeCycleSkip") else base.cpu.eeCycleSkip,
                 eeClampMode = if (overrides.has("eeClampMode")) overrides.getInt("eeClampMode") else base.cpu.eeClampMode,
                 vuClampMode = if (overrides.has("vuClampMode")) overrides.getInt("vuClampMode") else base.cpu.vuClampMode,
@@ -2999,6 +3035,7 @@ data class Settings(
                 enableNoInterlacingPatches = if (overrides.has("enableNoInterlacingPatches")) overrides.getBoolean("enableNoInterlacingPatches") else base.emuCore.enableNoInterlacingPatches,
                 enableFastBoot = if (overrides.has("enableFastBoot")) overrides.getBoolean("enableFastBoot") else base.emuCore.enableFastBoot,
                 hostFs = if (overrides.has("hostFs")) overrides.getBoolean("hostFs") else base.emuCore.hostFs,
+                cdvdPrecache = if (overrides.has("cdvdPrecache")) overrides.getBoolean("cdvdPrecache") else base.emuCore.cdvdPrecache,
                 autoTune = if (overrides.has("autoTune")) overrides.getBoolean("autoTune") else base.emuCore.autoTune,
                 achievements = AchievementsSettings(
                 enabled = if (overrides.has("achievementsEnabled")) overrides.getBoolean("achievementsEnabled") else base.emuCore.achievements.enabled,
@@ -3052,7 +3089,7 @@ data class Settings(
                 showOverscan = if (overrides.has("showOverscan")) overrides.getBoolean("showOverscan") else base.display.showOverscan,
                 antiBlur = if (overrides.has("antiBlur")) overrides.getBoolean("antiBlur") else base.display.antiBlur,
                 disableInterlaceOffset = if (overrides.has("disableInterlaceOffset")) overrides.getBoolean("disableInterlaceOffset") else base.display.disableInterlaceOffset,
-                syncToHostRefresh = if (overrides.has("syncToHostRefresh")) overrides.getBoolean("syncToHostRefresh") else base.display.syncToHostRefresh,
+                panelSync = if (overrides.has("panelSync")) overrides.getBoolean("panelSync") else base.display.panelSync,
                 disableFramebufferFetch = if (overrides.has("disableFramebufferFetch")) overrides.getBoolean("disableFramebufferFetch") else base.display.disableFramebufferFetch,
                 disableSwapChainPreRotation = if (overrides.has("disableSwapChainPreRotation")) overrides.getBoolean("disableSwapChainPreRotation") else base.display.disableSwapChainPreRotation,
                 hwRov = if (overrides.has("hwRov")) overrides.getBoolean("hwRov") else base.display.hwRov,
@@ -3071,7 +3108,6 @@ data class Settings(
                 overrides.has("hwAat") -> overrides.getBoolean("hwAat")
                 else -> base.display.hwAccurateAlphaTest
             },
-                vsyncEnable = if (overrides.has("vsyncEnable")) overrides.getBoolean("vsyncEnable") else base.display.vsyncEnable,
             ),
             hwFixes = HwFixesSettings(
                 skipDrawStart = if (overrides.has("skipDrawStart")) overrides.getInt("skipDrawStart") else base.hwFixes.skipDrawStart,
@@ -3224,6 +3260,7 @@ data class Settings(
                 lsfgDllPath = if (overrides.has("lsfgDllPath")) overrides.getString("lsfgDllPath") else base.graphics.lsfgDllPath,
                 lsfgPerformance = if (overrides.has("lsfgPerformance")) overrides.getBoolean("lsfgPerformance") else base.graphics.lsfgPerformance,
                 lsfgFp16 = if (overrides.has("lsfgFp16")) overrides.getBoolean("lsfgFp16") else base.graphics.lsfgFp16,
+                lsfgModel = if (overrides.has("lsfgModel")) overrides.getInt("lsfgModel") else base.graphics.lsfgModel,
                 lsfgFlowScale = if (overrides.has("lsfgFlowScale")) overrides.getInt("lsfgFlowScale") else base.graphics.lsfgFlowScale,
                 lsfgTargetRate = if (overrides.has("lsfgTargetRate")) overrides.getInt("lsfgTargetRate") else base.graphics.lsfgTargetRate,
                 casMode = if (overrides.has("casMode")) overrides.getInt("casMode") else base.graphics.casMode,

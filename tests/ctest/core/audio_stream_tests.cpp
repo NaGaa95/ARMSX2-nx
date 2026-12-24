@@ -12,6 +12,10 @@
 // tempo is a function of the ring's fullness, and the ring only changes when the producer writes.
 
 #include "Host/AudioStream.h"
+#include "Host/OboeRecovery.h"
+#include "Config.h"
+#include "common/MemorySettingsInterface.h"
+#include "common/SettingsWrapper.h"
 
 #include <gtest/gtest.h>
 
@@ -144,7 +148,121 @@ namespace
 		EXPECT_TRUE(WaitUntilProcessed(threaded_stream));
 		return {inline_stream.Drain(), threaded_stream.Drain()};
 	}
+
+	constexpr const char* kAudioSection = "SPU2/Output";
+	constexpr struct
+	{
+		const char* key;
+		bool AudioStreamParameters::*member;
+	} kAudioFlags[] = {
+		{"OutputLatencyMinimal", &AudioStreamParameters::minimal_output_latency},
+		{"AndroidOpenSLES", &AudioStreamParameters::android_use_opensles},
+		{"AndroidRecordingCompatible", &AudioStreamParameters::android_recording_compatible},
+		{"StretchUseQuickSeek", &AudioStreamParameters::stretch_use_quickseek},
+		{"StretchUseAAFilter", &AudioStreamParameters::stretch_use_aa_filter},
+	};
 } // namespace
+
+TEST(AudioStreamSettings, SavingASnapshotPreservesEachFlagAndItsValue)
+{
+	FPControlRegisterBackup fpcr_backup(FPControlRegister::GetDefault());
+	for (const auto& [key, member] : kAudioFlags)
+	{
+		SCOPED_TRACE(key);
+		for (bool value : {true, false})
+		{
+			Pcsx2Config snapshot;
+			snapshot.SPU2.StreamParameters.*member = value;
+			MemorySettingsInterface settings;
+			SettingsSaveWrapper save(settings);
+			snapshot.LoadSave(save);
+			EXPECT_EQ(snapshot.SPU2.StreamParameters.*member, value);
+			EXPECT_EQ(settings.GetBoolValue(kAudioSection, key, !value), value);
+
+			AudioStreamParameters loaded;
+			loaded.*member = !value;
+			SettingsLoadWrapper load(settings);
+			loaded.LoadSave(load, kAudioSection);
+			EXPECT_EQ(loaded.*member, value);
+		}
+	}
+}
+
+TEST(AudioStreamSettings, StretchAndExpansionValuesRoundTrip)
+{
+	AudioStreamParameters params;
+	params.stretch_sequence_length_ms = 48;
+	params.stretch_seekwindow_ms = 17;
+	params.stretch_overlap_ms = 8;
+	params.expand_block_size = 512;
+	params.expand_low_cutoff = 25;
+	params.expand_high_cutoff = 80;
+	const auto original = params;
+
+	MemorySettingsInterface settings;
+	SettingsSaveWrapper save(settings);
+	params.LoadSave(save, kAudioSection);
+	EXPECT_EQ(params, original);
+	SettingsLoadWrapper load(settings);
+	AudioStreamParameters restored;
+	restored.LoadSave(load, kAudioSection);
+	EXPECT_EQ(restored, original);
+
+	MemorySettingsInterface empty;
+	SettingsLoadWrapper defaults(empty);
+	restored.LoadSave(defaults, kAudioSection);
+	EXPECT_EQ(restored, AudioStreamParameters{});
+}
+
+TEST(AudioStreamSettings, ClampExpansionBlockBeforeRoundingToPowerOfTwo)
+{
+	MemorySettingsInterface settings;
+	SettingsLoadWrapper load(settings);
+	AudioStreamParameters params;
+	for (const auto& [value, expected] : {std::pair{-1, 128}, {129, 256}, {65535, 8192}})
+	{
+		settings.SetIntValue(kAudioSection, "ExpandBlockSize", value);
+		params.LoadSave(load, kAudioSection);
+		EXPECT_EQ(params.expand_block_size, expected);
+	}
+}
+
+TEST(AudioStreamSettings, AbsentFlagsLoadTheirDefaults)
+{
+	MemorySettingsInterface empty;
+	SettingsLoadWrapper load(empty);
+	AudioStreamParameters params;
+	const AudioStreamParameters defaults;
+	for (const auto& flag : kAudioFlags)
+		params.*flag.member = !(defaults.*flag.member);
+	params.LoadSave(load, kAudioSection);
+	for (const auto& flag : kAudioFlags)
+		EXPECT_EQ(params.*flag.member, defaults.*flag.member) << flag.key;
+}
+
+TEST(AudioStreamSettings, DeviationsRetainOverridesAndRemoveInheritedFlags)
+{
+	MemorySettingsInterface reference, overrides;
+	AudioStreamParameters params;
+	for (const auto& flag : kAudioFlags)
+	{
+		reference.SetBoolValue(kAudioSection, flag.key, true);
+		params.*flag.member = false;
+	}
+	SettingsSaveDeviationsWrapper save(overrides, {&reference});
+	params.LoadSave(save, kAudioSection);
+	for (const auto& flag : kAudioFlags)
+	{
+		EXPECT_FALSE(overrides.GetBoolValue(kAudioSection, flag.key, true)) << flag.key;
+		params.*flag.member = true;
+	}
+	params.LoadSave(save, kAudioSection);
+	for (const auto& flag : kAudioFlags)
+	{
+		EXPECT_FALSE(overrides.ContainsValue(kAudioSection, flag.key)) << flag.key;
+		EXPECT_TRUE(params.*flag.member) << flag.key;
+	}
+}
 
 TEST(AudioStream, WithoutStretchAChunkIsCopiedThroughUnchanged)
 {
@@ -171,6 +289,74 @@ TEST(AudioStream, WithoutStretchAChunkIsCopiedThroughUnchanged)
 
 	ASSERT_EQ(got.size(), expected.size());
 	EXPECT_EQ(0, std::memcmp(got.data(), expected.data(), got.size() * sizeof(float)));
+}
+
+TEST(AudioStream, WithoutStretchANominalRateIsFollowedByResampling)
+{
+	// A game held to a panel's rate makes its 48 kHz faster or slower than the output plays it. Without the
+	// stretcher the stream resamples: output frame k is the input at k times the rate, and nothing overruns.
+	for (const float rate : {1.0152f, 0.9926f})
+	{
+		TestStream s(DefaultParams());
+		s.Init(false);
+		s.SetNominalRate(rate);
+		constexpr u64 chunks = 1000;
+		constexpr double hz = 200.0;
+		std::vector<float> got;
+		std::vector<float> chunk(AudioStream::CHUNK_SIZE * 2);
+		for (u64 c = 0; c < chunks; c++)
+		{
+			for (u32 i = 0; i < AudioStream::CHUNK_SIZE; i++)
+			{
+				const double t = static_cast<double>(c * AudioStream::CHUNK_SIZE + i) / kRate;
+				chunk[i * 2] = static_cast<float>(0.5 * std::sin(2 * M_PI * hz * t));
+				chunk[i * 2 + 1] = -chunk[i * 2];
+			}
+			s.WriteChunk(chunk.data());
+			if (c % 5 == 4)
+			{
+				const std::vector<float> d = s.Drain();
+				got.insert(got.end(), d.begin(), d.end());
+			}
+		}
+		const std::vector<float> d = s.Drain();
+		got.insert(got.end(), d.begin(), d.end());
+
+		const double frames = static_cast<double>(got.size() / 2);
+		EXPECT_NEAR(frames, chunks * AudioStream::CHUNK_SIZE / rate, 2.0) << rate;
+		for (size_t k = 0; k < got.size() / 2; k++)
+		{
+			const double expected = 0.5 * std::sin(2 * M_PI * hz * (static_cast<double>(k) * rate) / kRate);
+			ASSERT_NEAR(got[k * 2], expected, 1e-3) << rate << " frame " << k;
+			ASSERT_EQ(got[k * 2 + 1], -got[k * 2]) << rate << " frame " << k;
+		}
+	}
+}
+
+TEST(AudioStream, WithoutStretchARateOutOfRangeIsClampedTo5Percent)
+{
+	// No caller passes more than 5% either way (the panel lock 1.5%, Sync to Host Refresh 5%). Further out, a chunk
+	// would make more frames than the resampler's buffer holds; the rate is clamped instead.
+	for (const auto [asked, clamped] : {std::pair{0.5f, 0.95f}, std::pair{1.5f, 1.05f}})
+	{
+		TestStream s(DefaultParams());
+		s.Init(false);
+		s.SetNominalRate(asked);
+		constexpr u64 chunks = 200;
+		std::vector<float> got;
+		std::vector<float> chunk(AudioStream::CHUNK_SIZE * 2);
+		for (u64 c = 0; c < chunks; c++)
+		{
+			for (u32 i = 0; i < AudioStream::CHUNK_SIZE; i++)
+				chunk[i * 2] = chunk[i * 2 + 1] = static_cast<float>(c * AudioStream::CHUNK_SIZE + i) / 65536.0f;
+			s.WriteChunk(chunk.data());
+			const std::vector<float> d = s.Drain();
+			got.insert(got.end(), d.begin(), d.end());
+		}
+		EXPECT_NEAR(static_cast<double>(got.size() / 2), chunks * AudioStream::CHUNK_SIZE / clamped, 2.0) << asked;
+		for (size_t k = 0; k < got.size() / 2; k++)
+			ASSERT_NEAR(got[k * 2], static_cast<double>(k) * clamped / 65536.0, 1e-4) << asked << " frame " << k;
+	}
 }
 
 TEST(AudioStream, WithoutStretchAFullRingDropsTheNewChunksAndKeepsTheOldOnes)
@@ -530,3 +716,75 @@ TEST(AudioStream, DISABLED_ProducerCostPerChunkAtSeveralSpeeds)
 }
 
 #endif // AUDIO_STREAM_TEST_HAS_CPU_CLOCKS
+
+TEST(OboeRecovery, FailedDisconnectThenSuccess)
+{
+	using namespace std::chrono_literals;
+	OboeRecovery owner;
+	int opens = 0;
+	auto reopen = [&]() { return ++opens == 2; };
+	ASSERT_TRUE(owner.Begin(OboeRecovery::Failure::Disconnect));
+	owner.Attempt(reopen);
+	const auto now = OboeRecovery::Clock::now();
+	EXPECT_FALSE(owner.Due(now));
+	ASSERT_TRUE(owner.Due(now + 1s));
+	owner.Attempt(reopen);
+	EXPECT_EQ(opens, 2);
+	EXPECT_FALSE(owner.Due(now + 10s));
+	owner.AudioReady();
+	EXPECT_TRUE(owner.Begin(OboeRecovery::Failure::Disconnect));
+}
+
+TEST(OboeRecovery, PauseAndReplacementCancelRetry)
+{
+	const auto later = OboeRecovery::Clock::time_point::max();
+	for (bool pause : {false, true})
+	{
+		OboeRecovery owner;
+		ASSERT_TRUE(owner.Begin(OboeRecovery::Failure::Disconnect));
+		owner.Attempt([] { return false; });
+		ASSERT_TRUE(owner.Due(later));
+		if (pause)
+		{
+			owner.Pause();
+			EXPECT_FALSE(owner.Due(later));
+		}
+	}
+	OboeRecovery replacement;
+	EXPECT_FALSE(replacement.Due(later));
+}
+
+TEST(OboeRecovery, ResumeRebuildsAClosedOutputAndLeavesALiveOne)
+{
+	using Action = OboeRecovery::PauseAction;
+	// Unpausing with no stream rebuilds it, whether or not the state changes.
+	EXPECT_EQ(OboeRecovery::OnSetPaused(false, false, false), Action::Rebuild);
+	EXPECT_EQ(OboeRecovery::OnSetPaused(true, false, false), Action::Rebuild);
+	// Unpausing with a live stream starts it only when it was paused.
+	EXPECT_EQ(OboeRecovery::OnSetPaused(false, false, true), Action::None);
+	EXPECT_EQ(OboeRecovery::OnSetPaused(true, false, true), Action::Resume);
+	// Pausing is an edge only.
+	for (const bool stream : {false, true})
+	{
+		EXPECT_EQ(OboeRecovery::OnSetPaused(false, true, stream), Action::Pause);
+		EXPECT_EQ(OboeRecovery::OnSetPaused(true, true, stream), Action::None);
+	}
+}
+
+TEST(OboeRecovery, BoundedUntilAudioAndSeparateTimeout)
+{
+	const auto later = OboeRecovery::Clock::time_point::max();
+	OboeRecovery owner;
+	ASSERT_TRUE(owner.Begin(OboeRecovery::Failure::Disconnect));
+	for (int i = 0; i < 4; ++i)
+	{
+		owner.Attempt([] { return false; });
+		EXPECT_EQ(owner.Due(later), i < 3);
+	}
+	EXPECT_FALSE(owner.Begin(OboeRecovery::Failure::Disconnect));
+	ASSERT_TRUE(owner.Begin(OboeRecovery::Failure::Timeout));
+	owner.Attempt([] { return false; });
+	EXPECT_FALSE(owner.Due(later));
+	EXPECT_FALSE(owner.Begin(OboeRecovery::Failure::Timeout));
+	EXPECT_FALSE(owner.Begin(OboeRecovery::Failure::Other));
+}

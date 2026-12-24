@@ -1102,6 +1102,60 @@ std::FILE* FileSystem::OpenCFileTryIgnoreCase(const char* filename, const char* 
 #endif
 }
 
+// For a path under root that does not exist, swaps each part below root for the entry on disk with the same
+// name in another letter case. Parts that match nothing stay as asked, so a new file still goes in the folder
+// that is there. Unchanged on Windows, and when the path exists or is not under root.
+std::string FileSystem::ResolvePathIgnoringCase(const std::string_view root, const std::string_view path)
+{
+	std::string result(path);
+#ifndef _WIN32
+	struct stat st;
+	if (root.empty() || !path.starts_with(root) || (path.size() > root.size() && path[root.size()] != '/') ||
+		stat(result.c_str(), &st) == 0)
+		return result;
+
+	result.assign(root);
+	std::string_view rest = path.substr(root.size());
+	bool matching = true;
+	while (!rest.empty())
+	{
+		const size_t start = rest.find_first_not_of('/');
+		if (start == std::string_view::npos)
+			break;
+		rest.remove_prefix(start);
+		const size_t end = rest.find('/');
+		const std::string_view name = rest.substr(0, end);
+		rest.remove_prefix(end == std::string_view::npos ? rest.size() : end);
+
+		const size_t parent_length = result.size();
+		result.push_back('/');
+		result.append(name);
+		if (!matching || stat(result.c_str(), &st) == 0)
+			continue;
+
+		// The smallest of several case-only matches wins, so directory order cannot change the pick.
+		// shortcut: lists the folder on every miss, about 1 ms per 5000 entries; cache the listings if a
+		// mod with big folders in the wrong case loads slowly.
+		std::string found;
+		if (DIR* dir = opendir(result.substr(0, parent_length).c_str()))
+		{
+			while (const dirent* entry = readdir(dir))
+			{
+				if (StringUtil::compareNoCase(entry->d_name, name) && (found.empty() || found.compare(entry->d_name) > 0))
+					found = entry->d_name;
+			}
+			closedir(dir);
+		}
+
+		if (found.empty())
+			matching = false;
+		else
+			result.replace(parent_length + 1, std::string::npos, found);
+	}
+#endif
+	return result;
+}
+
 
 int FileSystem::OpenFDFile(const char* filename, int flags, int mode, Error* error)
 {
@@ -1338,39 +1392,6 @@ bool FileSystem::WriteStringToFile(const char* filename, const std::string_view 
 		return false;
 
 	return true;
-}
-
-size_t FileSystem::ReadFileWithProgress(std::FILE* fp, void* dst, size_t length,
-	ProgressCallback* progress, Error* error, size_t chunk_size)
-{
-	progress->SetProgressRange(100);
-
-	return FileSystem::ReadFileWithPartialProgress(fp, dst, length, progress, 0, 100, error, chunk_size);
-}
-
-size_t FileSystem::ReadFileWithPartialProgress(std::FILE* fp, void* dst, size_t length,
-	ProgressCallback* progress, int startPercent, int endPercent, Error* error, size_t chunk_size)
-{
-	const int deltaPercent = endPercent - startPercent;
-
-	size_t done = 0;
-	while (done < length)
-	{
-		if (progress->IsCancelled())
-			break;
-
-		const size_t read_size = std::min(length - done, chunk_size);
-		if (std::fread(static_cast<u8*>(dst) + done, read_size, 1, fp) != 1)
-		{
-			Error::SetErrno(error, "fread() failed: ", errno);
-			break;
-		}
-
-		progress->SetProgressValue(startPercent + (done * deltaPercent) / length);
-		done += read_size;
-	}
-
-	return done;
 }
 
 #ifdef _WIN32

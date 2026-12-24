@@ -505,10 +505,6 @@ namespace
 					VMManager::Execute();
 					break;
 
-				case VMState::Resetting:
-					VMManager::Reset();
-					break;
-
 				case VMState::Stopping:
 					VMManager::Shutdown(HorizonHost::TakeResumeSaveRequest());
 					break;

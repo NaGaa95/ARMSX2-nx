@@ -19,6 +19,7 @@
 #include "IOSRuntime.h"
 #include "IconsFontAwesome.h"
 
+#include <atomic>
 #include <optional>
 
 // A queued task can outlive the game that asked for it and must not touch another game's slots.
@@ -53,8 +54,8 @@ static bool ARMSX2RestoreHeldSaveState(const std::string& path)
     return restored;
 }
 
-// The core moves the old state to .backup before it writes, so a failed write leaves the slot
-// empty. RENAME_EXCL never replaces a file that is there after all.
+// The core moves the old state to .backup right before the new one takes its place, so the slot is
+// empty only if the app ended between the two. RENAME_EXCL never replaces a file that is there after all.
 static void ARMSX2RestoreSaveStateBackup(const std::string& path)
 {
     const std::string backup = path + ".backup";
@@ -243,8 +244,11 @@ static std::optional<s32> ARMSX2LatestSaveStateSlot(const std::string& serial, u
     return latestSlot;
 }
 
+static std::atomic<bool> s_saveStateLoadedSinceBoot{false};
+
 void ARMSX2IOSCompleteGameBoot(const std::string& game, bool loadLastSaveState)
 {
+    s_saveStateLoadedSinceBoot = false;
     if (game.empty() || !ARMSX2HasBaseSettings())
         return; // BIOS-only boot must not replace the remembered game.
 
@@ -256,8 +260,8 @@ void ARMSX2IOSCompleteGameBoot(const std::string& game, bool loadLastSaveState)
     if (!ARMSX2GetCurrentSaveStateIdentity(&serial, &crc))
         return;
 
-    // A save cut off mid-write (the app was killed) left only its .backup. Nothing writes
-    // before the first Execute(), so this is the one safe point to put it back.
+    // A slot whose newer state did not get into its place (the app was killed) has only its .backup.
+    // Nothing writes before the first Execute(), so this is the one safe point to put it back.
     VMManager::WaitForSaveStateFlush();
     for (s32 slot = VMManager::SAVESTATE_SLOT_AUTOSAVE; slot <= VMManager::NUM_SAVE_STATE_SLOTS; ++slot)
     {
@@ -288,15 +292,21 @@ void ARMSX2IOSCompleteGameBoot(const std::string& game, bool loadLastSaveState)
     ARMSX2BackupAssignedMemoryCards("automatic-state-load", *slot, serial, crc);
     const std::string path = VMManager::GetSaveStateFileName(serial.c_str(), crc, *slot);
     Error error;
-    // LoadState resets a partially loaded VM on failure, unlike LoadStateFromSlot.
+    // A refused state leaves the VM as it booted and a broken one resets it, so the game starts normally.
     // Run here on the CPU thread, before the first VMManager::Execute().
     const bool loaded = VMManager::LoadState(path.c_str(), &error);
+    s_saveStateLoadedSinceBoot = loaded;
     Host::AddIconOSDMessage("AutomaticLoadState", ICON_FA_FOLDER_OPEN,
         loaded ? "Loaded last saved state." : "Could not load the last saved state. Starting normally.",
         Host::OSD_QUICK_DURATION);
 }
 
 @implementation ARMSX2Bridge (SaveStates)
+
++ (BOOL)saveStateLoadedSinceBoot
+{
+    return s_saveStateLoadedSinceBoot;
+}
 
 + (BOOL)hasValidSaveStateGame {
     return ARMSX2GetCurrentSaveStateIdentity(nullptr, nullptr);
@@ -524,6 +534,8 @@ static void ARMSX2WriteSaveState(s32 nativeSlot, bool automatic, bool leaving, v
                 }
             }
             result = VMManager::LoadStateFromSlot(nativeSlot);
+            if (result)
+                s_saveStateLoadedSinceBoot = true;
             // Its message names slot -2 or 0; the app says what was loaded.
             Host::RemoveKeyedOSDMessage("LoadStateFromSlot");
             NSLog(@"[ARMSX2 iOS SaveState] CPU load finished slot=%d result=%d", nativeSlot, result ? 1 : 0);
@@ -539,7 +551,6 @@ static void ARMSX2WriteSaveState(s32 nativeSlot, bool automatic, bool leaving, v
     const bool validGame = ARMSX2GetCurrentSaveStateIdentity(&serial, &crc);
     dispatch_async(ARMSX2SaveStateQueue(), ^{
         bool result = false;
-        VMManager::WaitForSaveStateFlush();
         if (validGame && FileSystem::FileExists(path.fileSystemRepresentation)) {
             // No memory card backup here: undoing a load doubled them and pruned older ones away.
             Host::RunOnCPUThread([serial, crc, path, &result]() {
@@ -548,6 +559,8 @@ static void ARMSX2WriteSaveState(s32 nativeSlot, bool automatic, bool leaving, v
                     return;
                 Error error;
                 result = VMManager::LoadState(path.fileSystemRepresentation, &error);
+                if (result)
+                    s_saveStateLoadedSinceBoot = true;
             }, true);
         }
         if (result)

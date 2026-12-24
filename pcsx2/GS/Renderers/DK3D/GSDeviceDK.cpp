@@ -80,8 +80,9 @@ namespace
 		u32 aa1, abe;
 		u32 zfloor, zclamp;
 		u32 rta_source_correction;
+		u32 depth_at_pixel;
 	};
-	static_assert(sizeof(DKTfxSelector) == 244);
+	static_assert(sizeof(DKTfxSelector) == 248);
 	static_assert(sizeof(GSHWDrawConfig::VSConstantBuffer) == 48);
 	static_assert(sizeof(GSHWDrawConfig::PSConstantBuffer) == 288);
 	static_assert(offsetof(GSHWDrawConfig::PSConstantBuffer, ChannelShuffleOffset) == 144);
@@ -160,6 +161,7 @@ namespace
 		sel.zfloor = ps.zfloor;
 		sel.zclamp = ps.zclamp;
 		sel.rta_source_correction = ps.rta_source_correction;
+		sel.depth_at_pixel = ps.depth_at_pixel;
 		return sel;
 	}
 
@@ -252,7 +254,8 @@ namespace
 		"colclip_hw", "rta_correction", "dither", "dither_adjust", "round_inv", "tex_is_fb", "channel", "shuffle",
 		"shuffle_same", "read16src", "process_ba", "process_rg", "shuffle_across", "write_rg", "fbmask", "scanmsk", "date",
 		"depth_fmt", "urban_chaos", "tales", "automatic_lod", "manual_lod", "quantize_color", "substitute_alpha",
-		"replacement_alpha_snap", "native_texel_grid", "aa1", "abe", "zfloor", "zclamp", "rta_source_correction"};
+		"replacement_alpha_snap", "native_texel_grid", "aa1", "abe", "zfloor", "zclamp", "rta_source_correction",
+		"depth_at_pixel"};
 	static_assert(sizeof(TFX_SEL_NAMES) / sizeof(TFX_SEL_NAMES[0]) == sizeof(DKTfxSelector) / sizeof(u32));
 
 	u64 HashBytes(const void* data, size_t size, u64 hash = 0xcbf29ce484222325ull)
@@ -2864,11 +2867,11 @@ void GSDeviceDK::DoStretchRect(GSTexture* sTex, const GSVector4& sRect, GSTextur
 #endif
 }
 
-void GSDeviceDK::PresentRect(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect,
-	PresentShader shader, float shaderTime, Filter filter)
+void GSDeviceDK::PresentRect(GSTexture* sTex, const GSVector4& sRect, const GSVector4& dRect, PresentShader shader,
+	Filter filter)
 {
 #ifdef __SWITCH__
-	DoStretchRectImpl(static_cast<GSTextureDK*>(sTex), sRect, static_cast<GSTextureDK*>(dTex), dRect, &m_copy_fsh,
+	DoStretchRectImpl(static_cast<GSTextureDK*>(sTex), sRect, nullptr, dRect, &m_copy_fsh,
 		filter == Filter::Biln);
 #endif
 }
@@ -3694,10 +3697,6 @@ void GSDeviceDK::SendHWDraw(const GSHWDrawConfig& config, DkPrimitive primitive,
 	g_perfmon.Put(GSPerfMon::DrawCalls, 1);
 }
 #endif
-
-void GSDeviceDK::ClearSamplerCache()
-{
-}
 
 GSTexture* GSDeviceDK::CreateSurface(GSTexture::Usage usage, int width, int height, int levels, GSTexture::Format format)
 {

@@ -338,6 +338,7 @@ static constexpr const char* s_speed_hack_names[] = {
 	// no entry can carry this one; it is here because GetSpeedHackName() is also the
 	// log and diagnostic spelling, and the table has to stay the length of the enum.
 	"dynamicEECycleRate",
+	"dynamicPacing",
 };
 
 const char* Pcsx2Config::SpeedhackOptions::GetSpeedHackName(SpeedHack id)
@@ -377,6 +378,9 @@ void Pcsx2Config::SpeedhackOptions::Set(SpeedHack id, int value)
 			break;
 		case SpeedHack::IOPThread:
 			iopThread = (value != 0);
+			break;
+		case SpeedHack::DynamicPacing:
+			DynamicPacing = (value != 0);
 			break;
 		case SpeedHack::DynamicEECycleRate:
 			DynamicEECycleRate = (value != 0);
@@ -874,6 +878,7 @@ bool Pcsx2Config::GSOptions::operator==(const GSOptions& right) const
 	return (
 		OpEqu(SynchronousMTGS) &&
 		OpEqu(VsyncQueueSize) &&
+		OpEqu(PanelSync) &&
 
 		OpEqu(FramerateNTSC) &&
 		OpEqu(FrameratePAL) &&
@@ -984,6 +989,7 @@ bool Pcsx2Config::GSOptions::OptionsAreEqual(const GSOptions& right) const
 		OpEqu(LsfgDllPath) &&
 		OpEqu(LsfgPerformance) &&
 		OpEqu(LsfgFp16) &&
+		OpEqu(LsfgModel) &&
 		OpEqu(LsfgFlowScale) &&
 		OpEqu(LsfgTargetRate) &&
 
@@ -1066,6 +1072,9 @@ void Pcsx2Config::GSOptions::LoadSave(SettingsWrapper& wrap)
 	SettingsWrapBitBool(ExtendedUpscalingMultipliers);
 
 	SettingsWrapEntry(VsyncQueueSize);
+#ifdef __ANDROID__
+	SettingsWrapEntry(PanelSync);
+#endif
 
 	SettingsWrapEntry(FramerateNTSC);
 	SettingsWrapEntry(FrameratePAL);
@@ -1275,6 +1284,7 @@ void Pcsx2Config::GSOptions::LoadSave(SettingsWrapper& wrap)
 	SettingsWrapEntryEx(LsfgDllPath, "LsfgDllPath");
 	SettingsWrapEntryEx(LsfgPerformance, "LsfgPerformance");
 	SettingsWrapEntryEx(LsfgFp16, "LsfgFp16");
+	SettingsWrapBitfieldEx(LsfgModel, "LsfgModel");
 	SettingsWrapBitfieldEx(LsfgFlowScale, "LsfgFlowScale");
 	SettingsWrapBitfieldEx(LsfgTargetRate, "LsfgTargetRate");
 
@@ -1302,14 +1312,14 @@ void Pcsx2Config::GSOptions::LoadSave(SettingsWrapper& wrap)
 	}
 }
 
-void Pcsx2Config::GSOptions::MaskUserHacks(bool respect_claims)
+void Pcsx2Config::GSOptions::MaskUserHacks(bool respect_claims, bool individual_hardware_fixes)
 {
-	if (ManualUserHacks)
+	if (ManualUserHacks && respect_claims)
 		return;
 
 	// A pinned hack is the player's answer, so it survives here and past the GameDB.
-	const auto keep = [this, respect_claims](GSUserHackOverride hack) {
-		return respect_claims && IsUserHackPinned(hack);
+	const auto keep = [this, respect_claims, individual_hardware_fixes](GSUserHackOverride hack, bool exposed = true) {
+		return respect_claims && (IsUserHackPinned(hack) || (individual_hardware_fixes && exposed));
 	};
 
 	if (!keep(GSUserHackOverride::AlignSprite))
@@ -1363,15 +1373,23 @@ void Pcsx2Config::GSOptions::MaskUserHacks(bool respect_claims)
 		UserHacks_CPUCLUTRender = 0;
 	if (!keep(GSUserHackOverride::GPUTargetCLUT))
 		UserHacks_GPUTargetCLUTMode = GSGPUTargetCLUTMode::Disabled;
-	if (!keep(GSUserHackOverride::RewriteLargeST))
+	if (!keep(GSUserHackOverride::RewriteLargeST, false))
 		UserHacks_RewriteLargeSTCoords = false;
 
-	// No UI reaches these, so there is nothing for a player to claim.
-	UserHacks_DisableSafeFeatures = false;
-	UserHacks_DisableRenderFixes = false;
-	UserHacks_NativeCounterDraws = false;
-	SkipDrawStart = 0;
-	SkipDrawEnd = 0;
+	// Android exposes these two diagnostic switches independently of manual mode.
+	if (!respect_claims || !individual_hardware_fixes)
+	{
+		UserHacks_DisableSafeFeatures = false;
+		UserHacks_DisableRenderFixes = false;
+	}
+	if (!keep(GSUserHackOverride::NativeCounterDraws, false))
+		UserHacks_NativeCounterDraws = false;
+	if (!keep(GSUserHackOverride::SkipDrawStart))
+		SkipDrawStart = 0;
+	if (!keep(GSUserHackOverride::SkipDrawEnd))
+		SkipDrawEnd = 0;
+	// A retained start is valid even when its unclaimed end was masked.
+	SkipDrawEnd = std::max(SkipDrawStart, SkipDrawEnd);
 }
 
 void Pcsx2Config::GSOptions::MaskUpscalingHacks()
@@ -1617,7 +1635,7 @@ void Pcsx2Config::DEV9Options::LoadSave(SettingsWrapper& wrap)
 			LoadIPHelper(Mask, maskStr);
 			LoadIPHelper(Gateway, gatewayStr);
 			LoadIPHelper(DNS1, dns1Str);
-			LoadIPHelper(DNS1, dns1Str);
+			LoadIPHelper(DNS2, dns2Str);
 		}
 
 		SettingsWrapEntry(AutoMask);
@@ -2175,18 +2193,31 @@ Pcsx2Config::AchievementsOptions::AchievementsOptions()
 	LBOverlays = true;
 }
 
+const char* Pcsx2Config::ArcadeOptions::CardReaderBackendNames[] = {"Native", "External", "Disabled", nullptr};
+
 void Pcsx2Config::ArcadeOptions::LoadSave(SettingsWrapper& wrap)
 {
-	SettingsWrapSection("Arcade");
-	SettingsWrapEntry(ATAVerboseReads);
-	SettingsWrapEntry(RAMVerboseReads);
-	SettingsWrapEntry(SRAMVerboseReads);
-	SettingsWrapEntry(UARTVerbose);
+	{
+		SettingsWrapSection("Arcade");
+		SettingsWrapEntry(ATAVerboseReads);
+		SettingsWrapEntry(RAMVerboseReads);
+		SettingsWrapEntry(SRAMVerboseReads);
+		SettingsWrapEntry(UARTVerbose);
+	}
+	{
+		SettingsWrapSection("CardReader");
+		SettingsWrapEnumEx(CardReaderBackend, "Backend", CardReaderBackendNames);
+		SettingsWrapEntryEx(CardReaderPipe, "Pipe");
+		SettingsWrapEntryEx(CardReaderFolder, "Folder");
+		SettingsWrapEntryEx(CardReaderKeepOriginal, "KeepOriginalBin");
+	}
 }
 
 bool Pcsx2Config::ArcadeOptions::operator==(const ArcadeOptions& right) const
 {
-	return OpEqu(ATAVerboseReads) && OpEqu(RAMVerboseReads) && OpEqu(SRAMVerboseReads) && OpEqu(UARTVerbose);
+	return OpEqu(ATAVerboseReads) && OpEqu(RAMVerboseReads) && OpEqu(SRAMVerboseReads) && OpEqu(UARTVerbose) &&
+		   OpEqu(CardReaderBackend) && OpEqu(CardReaderPipe) && OpEqu(CardReaderFolder) &&
+		   OpEqu(CardReaderKeepOriginal);
 }
 
 bool Pcsx2Config::ArcadeOptions::operator!=(const ArcadeOptions& right) const
@@ -2413,6 +2444,7 @@ void Pcsx2Config::CopyRuntimeConfig(Pcsx2Config& cfg)
 	CurrentAspectRatio = cfg.CurrentAspectRatio;
 	CurrentCustomAspectRatio = cfg.CurrentCustomAspectRatio;
 	IsPortableMode = cfg.IsPortableMode;
+	TextureDumpingChoice = cfg.TextureDumpingChoice;
 
 	for (u32 i = 0; i < sizeof(Mcd) / sizeof(Mcd[0]); i++)
 	{
@@ -2477,6 +2509,7 @@ void Pcsx2Config::ClearConfiguration(SettingsInterface* dest_si)
 	Pcsx2Config temp;
 	SettingsClearWrapper wrapper(*dest_si);
 	temp.LoadSaveCore(wrapper);
+	dest_si->DeleteValue("EmuCore/Speedhacks", "DynamicPacing");
 }
 
 void Pcsx2Config::ClearInvalidPerGameConfiguration(SettingsInterface* si)

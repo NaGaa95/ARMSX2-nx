@@ -1,7 +1,9 @@
 package com.armsx2
 
 import android.content.Context
+import com.armsx2.arcade.ArcadeFiles
 import com.armsx2.config.ConfigStore
+import com.armsx2.i18n.I18n
 import com.armsx2.runtime.MainActivityRuntime
 import org.json.JSONObject
 import java.io.File
@@ -88,7 +90,8 @@ object MemoryCardBackup {
     private const val KEEP_DAYS = 4
 
     /** The signature the console stamps at the head of a formatted card. Same test the core
-     *  trusts in FileMcd_IsMemoryCardFormatted, so a card we call good is one it will mount. */
+     *  trusts in FileMcd_IsMemoryCardFormatted, so a card we call good is one it will mount.
+     *  The core also plays Soul Calibur II's Conquest card, which has a header of its own. */
     private val PS2_MAGIC = "Sony PS2 Memory Card Format".toByteArray(Charsets.US_ASCII)
     private val PSX_MAGIC = "MC".toByteArray(Charsets.US_ASCII)
 
@@ -165,11 +168,12 @@ object MemoryCardBackup {
         card.isDirectory -> if (File(card, SUPERBLOCK).exists()) Health.GOOD else Health.UNREADABLE
         card.length() < MIN_CARD_BYTES -> Health.UNREADABLE
         else -> runCatching {
-            val head = ByteArray(PS2_MAGIC.size)
+            val head = ByteArray(maxOf(PS2_MAGIC.size, ArcadeFiles.CONQUEST_HEADER_BYTES))
             val read = card.inputStream().use { it.read(head) }
             when {
-                read >= PS2_MAGIC.size && head.contentEquals(PS2_MAGIC) -> Health.GOOD
+                read >= PS2_MAGIC.size && head.copyOf(PS2_MAGIC.size).contentEquals(PS2_MAGIC) -> Health.GOOD
                 read >= PSX_MAGIC.size && head.copyOf(PSX_MAGIC.size).contentEquals(PSX_MAGIC) -> Health.GOOD
+                ArcadeFiles.isConquestCard(head) -> Health.GOOD
                 else -> Health.UNREADABLE
             }
         }.getOrDefault(Health.UNREADABLE)
@@ -271,20 +275,12 @@ object MemoryCardBackup {
      * The gate, in order: the card is one we are about to use, it verifies, and its contents
      * differ from the newest snapshot. Returns a human-readable summary for the log.
      *
-     * [serial] resolves the per-game card override — a game with its own card must snapshot that
-     * card, not the global one. Null falls back to global, which is right for a BIOS boot.
+     * [game] is the one about to start, null for a BIOS boot.
      */
-    fun snapshotActiveCards(context: Context, serial: String?, reason: Reason, game: String?): String {
+    fun snapshotActiveCards(context: Context, game: GameInfo?, reason: Reason): String {
         if (!isEnabled()) return "disabled"
 
-        val cfg = runCatching { ConfigStore.resolveForGame(serial) }
-            .getOrElse { runCatching { ConfigStore.loadGlobal() }.getOrNull() ?: return "no config" }
-
-        val active = buildList {
-            if (cfg.system.memoryCardSlot1Enabled) add(cfg.system.memoryCardSlot1Filename)
-            if (cfg.system.memoryCardSlot2Enabled) add(cfg.system.memoryCardSlot2Filename)
-        }.filter { it.isNotBlank() }.distinct()
-
+        val active = cardsFor(game) ?: return "no config"
         if (active.isEmpty()) return "no active cards"
 
         val notes = mutableListOf<String>()
@@ -315,7 +311,7 @@ object MemoryCardBackup {
                 continue
             }
 
-            val snap = snapshot(context, card, reason, game, healthy = true, contentHash = digest)
+            val snap = snapshot(context, card, reason, game?.title, healthy = true, contentHash = digest)
             notes += if (snap != null) "$name: snapshotted" else "$name: FAILED"
             prune(context, name)
         }
@@ -323,15 +319,20 @@ object MemoryCardBackup {
     }
 
     /** Cards flagged UNREADABLE by the launch gate, for the restore prompt. */
-    fun unreadableActiveCards(context: Context, serial: String?): List<String> {
-        val cfg = runCatching { ConfigStore.resolveForGame(serial) }
-            .getOrElse { runCatching { ConfigStore.loadGlobal() }.getOrNull() ?: return emptyList() }
-        return buildList {
-            if (cfg.system.memoryCardSlot1Enabled) add(cfg.system.memoryCardSlot1Filename)
-            if (cfg.system.memoryCardSlot2Enabled) add(cfg.system.memoryCardSlot2Filename)
-        }.filter { it.isNotBlank() }.distinct()
+    fun unreadableActiveCards(context: Context, game: GameInfo?): List<String> =
+        cardsFor(game).orEmpty()
             .filter { verify(File(cardsDir(context), it)) == Health.UNREADABLE }
             .filter { list(context, it).any { s -> s.healthy } }
+
+    /** The cards a start of [game] (null: the BIOS) puts in the slots, or null when the settings cannot be read. */
+    internal fun cardsFor(game: GameInfo?): List<String>? {
+        val system = runCatching { ConfigStore.resolveForGame(game?.settingsKey) }
+            .getOrElse { runCatching { ConfigStore.loadGlobal() }.getOrNull() ?: return null }
+            .withOwnCard(game?.serial).system
+        return buildList {
+            if (system.memoryCardSlot1Enabled) add(system.memoryCardSlot1Filename)
+            if (system.memoryCardSlot2Enabled) add(system.memoryCardSlot2Filename)
+        }.filter { it.isNotBlank() }.distinct()
     }
 
     /**
@@ -494,7 +495,7 @@ object MemoryCardBackup {
 
         if (unpacked == 0) {
             staging.deleteRecursively()
-            return Outcome(false, "That backup could not be read.")
+            return Outcome(false, I18n.get("memcard.backups.restoreUnreadable"))
         }
 
         // Swap through a sidelined copy rather than deleting first, so a failure part-way leaves
@@ -503,17 +504,17 @@ object MemoryCardBackup {
         sidelined.deleteRecursively()
         if (live.exists() && !live.renameTo(sidelined)) {
             staging.deleteRecursively()
-            return Outcome(false, "The current card is in use and could not be replaced.")
+            return Outcome(false, I18n.get("memcard.backups.restoreInUse"))
         }
         if (!staging.renameTo(live)) {
             sidelined.renameTo(live)
             staging.deleteRecursively()
-            return Outcome(false, "The restored card could not be put in place.")
+            return Outcome(false, I18n.get("memcard.backups.restoreFailed"))
         }
         sidelined.deleteRecursively()
         work.delete()
 
-        return Outcome(true, "Restored ${snap.cardName} from ${snap.takenAtText}.")
+        return Outcome(true, I18n.get("memcard.backups.restored").format(snap.cardName, snap.takenAtText))
     }
 
     // ---- replace (an import named as a card already here) ------------------------------------

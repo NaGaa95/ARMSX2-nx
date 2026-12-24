@@ -36,6 +36,9 @@ public:
         return fp16;
     }
 
+    /// Every LSFG 4 shader is present: the imported DLL was Lossless Scaling 3.3 or later.
+    [[nodiscard]] bool HasLsfg4() const;
+
 private:
     std::map<u32, vk::ShaderModule> modules;
     bool valid{};

@@ -36,6 +36,7 @@
 #include "ACCORE.h"
 #include "ACDEV.h"
 #include "ACJV.h"
+#include "ACMnFlash.h"
 #include "ACRAM.h"
 #include "ACUART.h"
 #include "common/ARCADE.h"
@@ -218,6 +219,7 @@ s32 DEV9init()
 	DevCon.WriteLn("DEV9: DEV9init");
 
 	memset(&dev9, 0, sizeof(dev9));
+	ACUART::ResetTransmitState();
 	dev9.ata = new ATA();
 	DevCon.WriteLn("DEV9: DEV9init2");
 
@@ -334,6 +336,20 @@ void DEV9close()
 	isRunning = false;
 }
 
+// Ends the hard disk transfer that is in progress, for a game that did not start it: at a reset, and before a save state
+// is loaded. A state holds nothing of the disk or its registers, so a loaded game finds the registers as they are here.
+void DEV9reset()
+{
+	// The transfer belongs to the IOP's side. The disk's I/O thread only has writes that are complete.
+	IOP_SIDE_ASSERT();
+
+	dev9.dma_iop_ptr = nullptr;
+	dev9.fifo_bytes_read = 0;
+	dev9.fifo_bytes_write = 0;
+	dev9.irqcause &= ~(SPD_INTR_ATA_FIFO_DATA | SPD_INTR_ATA_FIFO_FULL | SPD_INTR_ATA_FIFO_EMPTY);
+	dev9.ata->CancelTransfer();
+}
+
 int DEV9irqHandler(void)
 {
 	//dev9Ru16(SPD_R_INTR_STAT)|= dev9.irqcause;
@@ -437,6 +453,8 @@ void IOPReadFIFO()
 	{
 		std::memcpy(dev9.dma_iop_ptr + dev9.dma_iop_transfered, dev9.fifo + base, read);
 	}
+	// The drive fills the FIFO over time, so this can be long after psxDma8 started the DMA.
+	iopMemClearCode(static_cast<u32>(dev9.dma_iop_ptr - iopMem->Main) + dev9.dma_iop_transfered, read);
 
 	dev9.dma_iop_transfered += read;
 	dev9.fifo_bytes_read += read;
@@ -465,7 +483,7 @@ void IOPWriteFIFO()
 		const int was = SPD_DBUF_AVAIL_MAX * 512 - base;
 
 		std::memcpy(dev9.fifo + base, dev9.dma_iop_ptr + dev9.dma_iop_transfered, was);
-		std::memcpy(dev9.fifo + base, dev9.dma_iop_ptr + dev9.dma_iop_transfered + was, write - was);
+		std::memcpy(dev9.fifo, dev9.dma_iop_ptr + dev9.dma_iop_transfered + was, write - was);
 	}
 	else
 	{
@@ -1234,7 +1252,9 @@ static void ArcadeReadDMA8Mem(u32* pMem, int size)
 	else
 	{
 		const u32 dma_target = psxHu32(0x1410); // a DMA that targets ACRAM (0x14xxxxxx)
-		if ((dma_target & 0xFF000000) == 0x14000000)
+		if (ACMnFlash::IsDmaPort(dma_target)) // Tekken 5's NAND flash
+			ACMnFlash::DmaRead(reinterpret_cast<u8*>(pMem), size);
+		else if ((dma_target & 0xFF000000) == 0x14000000)
 			ACRAM::DmaRead(pMem, size, ACRAM::BankFromDmaTarget(dma_target));
 		else
 			Console.Error("DEV9: arcade DMA read of 0x%-8X bytes with no transfer pending (%d)", size, ACCORE::DMA::PendTrasnfType);
@@ -1292,6 +1312,12 @@ void DEV9writeDMA8Mem(u32* pMem, int size)
 			return;
 		}
 		const u32 dma_target = psxHu32(0x1410);
+		if (ACMnFlash::IsDmaPort(dma_target))
+		{
+			ACMnFlash::DmaWrite(reinterpret_cast<const u8*>(pMem), size);
+			psxDMA8Interrupt();
+			return;
+		}
 		if ((dma_target & 0xFF000000) == 0x14000000)
 		{
 			ACRAM::DmaWrite(pMem, size, ACRAM::BankFromDmaTarget(dma_target));
@@ -1329,8 +1355,7 @@ void DEV9async(u32 cycles)
 	if (Arcade::IsActive())
 	{
 		// An arcade board's drive-board UART and its JVS I/O frame tick here instead (PCSX2x6).
-		if (ACUART::s_device)
-			ACUART::s_device->Tick(cycles);
+		ACUART::Tick(cycles);
 		ACJV::UpdateFcaFrame();
 		return;
 	}

@@ -99,6 +99,7 @@ layout(std140, binding = 0) uniform cbSel
 	uint ub_sel_zfloor;
 	uint ub_sel_zclamp;
 	uint ub_sel_rta_source_correction;
+	uint ub_sel_depth_at_pixel;
 };
 
 // Variants are generated from this source by prepending one TFX_VARIANT_* define (see switch/app/CMakeLists.txt)
@@ -158,6 +159,7 @@ layout(std140, binding = 0) uniform cbSel
 #ifdef FOLD_SPECIAL
 	const uint sel_channel = 0u;
 	const uint sel_depth_fmt = 0u;
+	const uint sel_depth_at_pixel = 0u;
 	const uint sel_urban_chaos = 0u;
 	const uint sel_tales = 0u;
 	const uint sel_shuffle = 0u;
@@ -167,6 +169,7 @@ layout(std140, binding = 0) uniform cbSel
 #else
 	#define sel_channel ub_sel_channel
 	#define sel_depth_fmt ub_sel_depth_fmt
+	#define sel_depth_at_pixel ub_sel_depth_at_pixel
 	#define sel_urban_chaos ub_sel_urban_chaos
 	#define sel_tales ub_sel_tales
 	#define sel_shuffle ub_sel_shuffle
@@ -508,7 +511,9 @@ vec4 sample_depth(vec2 st, ivec2 pos)
 	if (sel_region_rect != 0u)
 		uv_f = clamp(uv_f + STRange.xy, STRange.xy, STRange.zw);
 
-	ivec2 uv = ivec2(uv_f);
+	ivec2 uv = (sel_depth_at_pixel != 0u) ? pos : ivec2(uv_f);
+	if (sel_depth_at_pixel != 0u && sel_region_rect != 0u)
+		uv += ivec2(STRange.xy);
 	vec4 t = vec4(0.0f);
 
 	if (sel_tales != 0u)

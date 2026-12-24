@@ -81,11 +81,11 @@ object GameSettingsTransfer {
                 for (key in games.keys.sorted()) {
                     put(key, JSONObject().apply {
                         titles[key]?.let { put("title", it) }
-                        put("settings", games.getValue(key))
+                        put("settings", SettingsScope.Game.filterStored(games.getValue(key)))
                     })
                 }
             })
-            if (global != null) put("global", global)
+            if (global != null) put("global", SettingsScope.Global.filterStored(global))
         }
 
     // ---- reading
@@ -188,7 +188,8 @@ object GameSettingsTransfer {
     /** [settings] as global settings, to lay over the ones in use. */
     fun checkGlobal(settings: JSONObject): Checked = check(settings, perGame = false)
 
-    private fun check(input: JSONObject, perGame: Boolean): Checked {
+    private fun check(stored: JSONObject, perGame: Boolean): Checked {
+        val input = withPanelSync(stored)
         val out = JSONObject()
         val skipped = LinkedHashMap<String, Skip>()
         for (key in input.keys()) {
@@ -208,6 +209,7 @@ object GameSettingsTransfer {
             }
             // No game has its own (merge takes global's), so there is nothing to carry.
             if (perGame && key in Settings.PROCESS_WIDE_KEYS) continue
+            if (!perGame && key == "dynamicPacing") continue
             val name = LEGACY_KEYS[key] ?: key
             // As in Settings.merge, the current name wins over the old one.
             if (name != key && input.has(name)) continue

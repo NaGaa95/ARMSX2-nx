@@ -22,18 +22,13 @@
 
 #include "common/Pcsx2Types.h"
 
+#include <chrono>
+
 namespace VKLibretro
 {
 	// True when the libretro frontend owns the display; checked by
 	// GSDeviceVK during init/present.
 	extern bool Active;
-
-	// Largest output canvas the core will produce: 4x-upscaled PAL expanded
-	// to 4:3. Advertised to the frontend as retro_game_geometry
-	// max_width/max_height and enforced when the present path sizes the
-	// canvas to the merged frame.
-	static constexpr u32 kMaxCanvasWidth = 2732;
-	static constexpr u32 kMaxCanvasHeight = 2048;
 
 	struct InitInfo
 	{
@@ -58,9 +53,8 @@ namespace VKLibretro
 	void SetHWRenderInterface(void* iface);
 	void* GetHWRenderInterface();
 
-	// GS-thread -> retro_run frame handoff. The GS present path publishes the
-	// current display texture; retro_run consumes it (at most one per call)
-	// and forwards it to the frontend via set_image + video_cb.
+	// The display texture, which retro_run forwards to the frontend via
+	// set_image + video_cb.
 	struct Frame
 	{
 		VkImage image = VK_NULL_HANDLE;
@@ -69,15 +63,20 @@ namespace VKLibretro
 		u32 width = 0;
 		u32 height = 0;
 	};
+	// GS-thread -> retro_run frame handoff (LibretroHandoff.h), once a vsync:
+	// PublishFrame with the picture to show, SkipFrame when it presents nothing.
+	// Both wait for retro_run while pacing is on.
 	void PublishFrame(const Frame& frame);
-	bool ConsumeFrame(Frame* out_frame); // true if a new frame arrived since the last consume
+	void SkipFrame();
 
-	// Frame pacing: when enabled, PublishFrame blocks the GS thread until
-	// retro_run consumes the frame — the frontend's retro_run cadence becomes
-	// the emulation's vsync. Abort before shutdown so the GS thread can't be
-	// left parked.
+	// retro_run: waits for the next vsync, up to timeout, and says whether it
+	// brought a new frame.
+	bool TakeFrame(Frame* out_frame, std::chrono::milliseconds timeout);
+
+	// Frame pacing: one vsync per retro_run. Off before shutdown so the GS
+	// thread can't be left parked.
 	void SetPacing(bool enabled);
-	void AbortPacing();
+	bool IsPacing();
 
 	void Shutdown();
 } // namespace VKLibretro

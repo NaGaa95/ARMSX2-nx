@@ -7,6 +7,7 @@
 #include "VMManager.h"
 #include "GameDatabase.h"
 #include "pcsx2/MTGS.h"
+#include "pcsx2/SPU2/spu2.h"
 #include "pcsx2/Host.h"
 #include "pcsx2/INISettingsInterface.h"
 
@@ -135,7 +136,7 @@ struct ARMSX2GraphicsHackState
     bool pinned = false;
 };
 
-static constexpr std::array<ARMSX2GraphicsHackDescriptor, 24> s_graphics_hacks = {{
+static constexpr std::array<ARMSX2GraphicsHackDescriptor, 25> s_graphics_hacks = {{
     {"UserHacks_align_sprite_X", GSUserHackOverride::AlignSprite, GameDatabaseSchema::GSHWFixId::AlignSprite, true, true,
         [](const Pcsx2Config::GSOptions& gs) { return static_cast<int>(gs.UserHacks_AlignSpriteX); }},
     {"UserHacks_merge_pp_sprite", GSUserHackOverride::MergeSprite, GameDatabaseSchema::GSHWFixId::MergeSprite, true, true,
@@ -154,6 +155,8 @@ static constexpr std::array<ARMSX2GraphicsHackDescriptor, 24> s_graphics_hacks =
         [](const Pcsx2Config::GSOptions& gs) { return static_cast<int>(gs.UserHacks_TCOffsetX); }},
     {"UserHacks_TCOffsetY", GSUserHackOverride::TextureOffsetY, GameDatabaseSchema::GSHWFixId::Count, true, false,
         [](const Pcsx2Config::GSOptions& gs) { return static_cast<int>(gs.UserHacks_TCOffsetY); }},
+    {"UserHacks_AutoFlushLevel", GSUserHackOverride::AutoFlush, GameDatabaseSchema::GSHWFixId::AutoFlush, false, false,
+        [](const Pcsx2Config::GSOptions& gs) { return static_cast<int>(gs.UserHacks_AutoFlush); }},
     {"UserHacks_TextureInsideRt", GSUserHackOverride::TextureInsideRt, GameDatabaseSchema::GSHWFixId::TextureInsideRT, false, false,
         [](const Pcsx2Config::GSOptions& gs) { return static_cast<int>(gs.UserHacks_TextureInsideRt); }},
     {"UserHacks_BilinearHack", GSUserHackOverride::BilinearHack, GameDatabaseSchema::GSHWFixId::BilinearUpscale, true, false,
@@ -371,6 +374,7 @@ extern "C" void ARMSX2_CaptureGraphicsHackState(void)
     // setPerformanceOverlayVisible pre-write EmuConfig.GS, so the reload may skip its own push.
     Host::RunOnCPUThread([]() {
         VMManager::ApplySettings();
+        SPU2::SetSwapChannels(Host::GetBaseBoolSettingValue("SPU2/Output", "SwapChannels", false)); // not in EmuConfig
         if (MTGS::IsOpen())
             MTGS::ApplySettings();
         ARMSX2_CaptureGraphicsHackState();

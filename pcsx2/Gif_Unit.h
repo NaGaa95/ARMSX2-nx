@@ -5,6 +5,11 @@
 #include <deque>
 #include <vector>
 #include "Gif.h"
+#include "DebugTools/PinePacket.h"
+#if defined(PCSX2_DEVBUILD) && defined(ENABLE_PINE_DEBUGGER)
+#include "DebugTools/Debug.h"
+#include "DebugTools/PineTrace.h"
+#endif
 #include "Vif.h"
 #include "GS.h"
 #include "GS/GSRegs.h"
@@ -309,10 +314,15 @@ struct Gif_Path
 				DevCon.WriteLn(Color_Red, "Gif Path[%d] - MTGS Wait! [r=0x%x]", idx + 1, getReadAmount());
 			if (isMTVU())
 			{
-				// Wait for room to spare, an eighth of the buffer more than this write needs, so that VU1 sleeps
-				// once per batch of packets read. A mark below 0 cannot be met: one VU1 program has written more
-				// than the room in front of it.
-				pxAssertRel(mark >= 0, "VU1 program larger than the room in GIF path 1");
+				// After a wrap the program can grow back to its old start. Once all earlier packets
+				// have drained, the skipped tail no longer separates this program from a reader.
+				if (mark < 0)
+				{
+					pxAssertRel(gsPack.offset == 0 && gsPack.readAmount > 0, "Invalid GIF path 1 wrap");
+					mark = 0;
+					gsPack.readAmount = 0;
+				}
+				// Wait for an eighth of the buffer to spare so VU1 sleeps once per batch.
 				mtvu.roomWait.Wait(readAmount, std::max<s32>(mark - static_cast<s32>(buffLimit / 8), 0),
 					[]() { MTGS::NotifyOfVU1Work(); });
 			}
@@ -343,17 +353,26 @@ struct Gif_Path
 			else
 				Gif_AddBlankGSPacket(buffLimit - offset, idx);
 		}
-		//DevCon.WriteLn("Realign Packet [%d]", curSize - offset);
-		if (intersect)
-			memmove(buffer, &buffer[offset], curSize - offset);
-		else
-			memcpy(buffer, &buffer[offset], curSize - offset);
+		MovePacketToStart(offset);
+	}
+
+	void MovePacketToStart(u32 offset)
+	{
 		curSize -= offset;
+		if (offset != 0)
+		{
+			if (PinePacket::Active()) [[unlikely]]
+				PinePacket::Move(idx, offset, curSize);
+			if (curSize > offset)
+				memmove(buffer, &buffer[offset], curSize);
+			else
+				memcpy(buffer, &buffer[offset], curSize);
+		}
 		curOffset = gsPack.size;
 		gsPack.offset = 0;
 	}
 
-	void CopyGSPacketData(u8* pMem, u32 size, bool aligned = false)
+	void CopyGSPacketData(u8* pMem, u32 size)
 	{
 #ifdef PCSX2_RECOMPILER_TESTS
 		if (gif_test_hooks::g_path1_sink && idx == GIF_PATH_1)
@@ -370,18 +389,28 @@ struct Gif_Path
 			return;
 		}
 #endif
-		if (curSize + size > buffSize)
+		if (size > buffSize - curSize)
 		{ // Move gsPack to front of buffer
 			GUNIT_LOG("CopyGSPacketData: Realigning packet!");
 			RealignPacket();
+			pxAssertRel(size <= buffSize - curSize, "GIF packet larger than the path buffer");
 		}
 		// Room when the GS thread reads behind the packet's start, or far enough ahead of it to leave space for
 		// `size` more bytes before the limit.
 		const s32 start = curOffset - gsPack.size - gsPack.readAmount;
 		mtgsReadWait(std::max(start, (s32)buffLimit + start - (s32)curSize - (s32)size - 1));
-		pxAssertMsg(curSize + size <= buffSize, "Gif Path Buffer Overflow!");
+		if (PinePacket::Active()) [[unlikely]]
+			PinePacket::Copy(idx, curSize, pMem, size);
 		memcpy(&buffer[curSize], pMem, size);
 		curSize += size;
+	}
+
+	void TraceAcceptedTag() const
+	{
+#if defined(PCSX2_DEVBUILD) && defined(ENABLE_PINE_DEBUGGER)
+		PineTrace::Probe(TraceLogging.EE.GIFtag, "path=%u format=%u loops=%u regs=%u eop=%u",
+			idx + 1, gifTag.tag.FLG, gifTag.tag.NLOOP, gifTag.nRegs, gifTag.tag.EOP);
+#endif
 	}
 
 	// If completed a GS packet (with EOP) then set done to true
@@ -425,6 +454,7 @@ struct Gif_Path
 					return gsPack;
 				}
 
+				TraceAcceptedTag();
 				incTag(curOffset, gsPack.size, 16); // Tag Size
 				gsPack.cycles += 2 + gifTag.cycles; // Tag + Len ee-cycles
 			}
@@ -495,7 +525,7 @@ struct Gif_Path
 	void ExecuteGSPacketMTVU()
 	{
 		// Move packet to start of buffer
-		if (curOffset > buffLimit)
+		if (curOffset > buffLimit && gsPack.offset != 0)
 		{
 			RealignPacket();
 		}
@@ -507,6 +537,7 @@ struct Gif_Path
 
 			if (!gifTag.hasAD && curOffset + 16 + gifTag.len > curSize)
 				break;
+			TraceAcceptedTag();
 			incTag(curOffset, gsPack.size, 16); // Tag Size
 
 			if (gifTag.hasAD)
@@ -682,7 +713,7 @@ struct Gif_Unit
 	// Specify the transfer type you are initiating
 	// The return value is the amount of data (in bytes) that was processed
 	// If transfer cannot take place at this moment the return value is 0
-	u32 TransferGSPacketData(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size, bool aligned = false)
+	u32 TransferGSPacketData(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size)
 	{
 #ifdef PCSX2_RECOMPILER_TESTS
 		if (gif_test_hooks::g_path1_sink && tranType == GIF_TRANS_XGKICK)
@@ -710,7 +741,7 @@ struct Gif_Unit
 			Gif_Path& path1 = gifPath[GIF_PATH_1];
 			if (tranType == GIF_TRANS_XGKICK)
 			{ // This is on the MTVU thread
-				path1.CopyGSPacketData(pMem, size, aligned);
+				path1.CopyGSPacketData(pMem, size);
 				path1.ExecuteGSPacketMTVU();
 				return size;
 			}
@@ -775,7 +806,7 @@ struct Gif_Unit
 			} // DirectHL Stall
 		}
 
-		gifPath[tranType & 3].CopyGSPacketData(pMem, size, aligned);
+		gifPath[tranType & 3].CopyGSPacketData(pMem, size);
 		size -= Execute(tranType == GIF_TRANS_DMA, false);
 		return size;
 	}

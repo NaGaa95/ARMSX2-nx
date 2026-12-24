@@ -197,6 +197,7 @@ enum class SpeedHack
 	// per-game file (an opt-in the governor must obey). Not a game database key:
 	// gamedb-schema.json's speedHacks object is closed (additionalProperties false).
 	DynamicEECycleRate,
+	DynamicPacing,
 	MaxCount,
 };
 
@@ -286,6 +287,15 @@ enum class DisplayRotation : u8
 	Rot90,
 	Rot180,
 	Rot270,
+	MaxCount
+};
+
+// Where an arcade card reader's UART bytes go (DEV9/ACCardReader.h).
+enum class ArcadeCardBackend : u8
+{
+	Native, // reader emulated inside the emulator
+	External, // bytes passed through a pipe to an external reader program
+	Disabled, // no reader on the UART
 	MaxCount
 };
 
@@ -629,6 +639,9 @@ enum class GSUserHackOverride : u8
 	CPUCLUTRender,
 	GPUTargetCLUT,
 	RewriteLargeST,
+	SkipDrawStart,
+	SkipDrawEnd,
+	NativeCounterDraws,
 	MaxCount
 };
 
@@ -1060,6 +1073,9 @@ struct Pcsx2Config
 
 		int VsyncQueueSize = 2;
 
+		// Android: time the game to the panel.
+		bool PanelSync = true;
+
 		float FramerateNTSC = DEFAULT_FRAME_RATE_NTSC;
 		float FrameratePAL = DEFAULT_FRAME_RATE_PAL;
 
@@ -1156,21 +1172,24 @@ struct Pcsx2Config
 		// LSFG — Lossless Scaling frame generation, inserted into the Vulkan present path.
 		// Off unless the user both enables it AND supplies their own Lossless.dll: the
 		// interpolation shaders are read out of that file at runtime and nothing about them
-		// ships with ARMSX2. Vulkan + Adreno 7xx and newer only, and compiled out entirely
-		// in the play flavour, so every one of these is inert in a build without it.
+		// ships with ARMSX2. Only the Android builds have it, on the Vulkan renderer and the GPUs
+		// GSDeviceVK::NoteFrameGenerationCapability lists. Elsewhere every one of these is inert.
 		bool LsfgEnabled = false;
 		u8 LsfgMultiplier = 2; // frames displayed per rendered frame: 2 = one interpolated
 		std::string LsfgDllPath;
-		// LSFG 3.1p, a lighter shader family than 3.1. Default on: this runs on a phone GPU
-		// that is already presenting the game, and the cheaper pipeline is what makes the
-		// feature pay for itself there. Falls back to 3.1 when the user's DLL predates 3.1p.
+		// LSFG 4 only: measure motion at a smaller size and one level fewer (FrameGen::Process). Default
+		// on, because this runs on a phone GPU that is already presenting the game. LSFG 3.1 always
+		// runs its light shaders, 3.1p.
 		bool LsfgPerformance = true;
-		// LSFG's half-precision shader family. Off by default: phone GPUs run fp16 about twice as
-		// fast, but it needs shaderFloat16 on the device, which is asked for only while this is on
-		// (so turning it on takes effect when the next game starts), and drivers vary with fp16.
-		bool LsfgFp16 = false;
-		// Optical-flow resolution, as a percentage of the presented image (25..100). Lower is
-		// cheaper and blurrier. Handed to the library as a DIVISOR — see GSLsfg.cpp.
+		// LSFG's half-precision shader family. On by default, as in ARMSX3: phone GPUs run fp16 about
+		// twice as fast. It needs shaderFloat16 on the device, which is asked for only while this is
+		// on (so a change takes effect when the next game starts); a device without it runs fp32.
+		bool LsfgFp16 = true;
+		// Frame generation model: 0 = LSFG 3.1, 1 = LSFG 4. LSFG 4 needs a Lossless.dll from
+		// Lossless Scaling 3.3 or later; with an older one LSFG 3.1 runs.
+		u8 LsfgModel = 0;
+		// Optical-flow resolution, as a percentage of the image frames are generated from (25..100).
+		// Lower is cheaper and blurrier. 100 picks it by the game's resolution (FrameGen.cpp).
 		u8 LsfgFlowScale = 100;
 		// Target OUTPUT rate in Hz for the adaptive pacer; 0 holds LsfgMultiplier fixed.
 		//
@@ -1248,8 +1267,9 @@ struct Pcsx2Config
 
 		/// Sets user hack values to defaults when user hacks are not enabled. Hacks the
 		/// player claimed survive, unless the caller is stripping for safety rather than
-		/// preference, in which case pass false.
-		void MaskUserHacks(bool respect_claims = true);
+		/// preference, in which case pass false. An independent frontend can also
+		/// keep its exposed hardware controls without pinning them against GameDB.
+		void MaskUserHacks(bool respect_claims = true, bool individual_hardware_fixes = false);
 
 		/// Sets user hack values to defaults when upscaling is not enabled.
 		void MaskUpscalingHacks();
@@ -1483,7 +1503,8 @@ struct Pcsx2Config
 			// With iopThread: EE-started SIF0/SIF1 DMA does not hold the IOP. The EE posts the pump as an item stamped
 			// with its cycle, and the IOP runs it when its own clock reaches the stamp (IopThread::DeferSifPump). INI
 			// only, no UI, experimental. After DynamicEECycleRate so that no existing bit moves.
-			iopThreadDeferSif : 1;
+			iopThreadDeferSif : 1,
+			DynamicPacing : 1;
 		BITFIELD_END
 
 		// The player's choices for the VU1 and IOP threads ("VU1ThreadChoice", "IOPThreadChoice"). Not compared: what
@@ -1662,6 +1683,12 @@ struct Pcsx2Config
 		bool RAMVerboseReads = false;
 		bool ATAVerboseReads = false;
 		bool UARTVerbose = false;
+		ArcadeCardBackend CardReaderBackend = ArcadeCardBackend::Native;
+		std::string CardReaderPipe; // empty = the reader's default pipe
+		std::string CardReaderFolder; // root of the per-game card folders, empty = <data>/cards
+		bool CardReaderKeepOriginal = false; // keep an old .bin card's original file in backups/ when it is converted
+
+		static const char* CardReaderBackendNames[];
 
 		void LoadSave(SettingsWrapper& wrap);
 
@@ -1818,6 +1845,8 @@ struct Pcsx2Config
 	// Fall back aspect ratio for games that have patches (when AspectRatioType::RAuto4_3_3_2) is active.
 	float CurrentCustomAspectRatio = 0.f;
 	bool IsPortableMode = false;
+	// VMManager::ToggleTextureDumping()'s choice, while the stored one differs from it.
+	std::optional<bool> TextureDumpingChoice;
 
 	// Where the resolved EE cycle rate came from; the resolved integer cannot say. The same
 	// -1 can be the global default, a game database entry, or a key the player wrote for

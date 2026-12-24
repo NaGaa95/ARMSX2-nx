@@ -10,8 +10,8 @@
 //     path's 21-bit mask).
 //   * Helper-path dispatch — any effective address with bit 28 set bypasses
 //     the fast path and calls iopMemRead*/iopMemWrite* directly.
-//   * Unaligned load/store (LWL/LWR/SWL/SWR) via the REC_FUNC interpreter
-//     fallback — a different JIT code path from aligned loads/stores.
+//   * Unaligned load/store (LWL/LWR/SWL/SWR) — a different JIT code path
+//     from aligned loads/stores.
 //   * `lw $0, ...` short-circuit (the _Rt_==0 branch in rpsxLW).
 
 #include "harness/JitTestHarness.h"
@@ -179,9 +179,8 @@ TEST(IopMemoryAccess, LoadIntoZeroDoesNotDisturbR0)
 }
 
 // ---------------------------------------------------------------------------
-// LWL/LWR/SWL/SWR — REC_FUNC interpreter fallback. These spill the opcode,
-// flush live regs, and dispatch to the interpreter. Different JIT code path
-// from aligned loads/stores; worth smoke-testing.
+// LWL/LWR/SWL/SWR. These merge inline around a call of the memory handler, a
+// different JIT code path from aligned loads/stores; worth smoke-testing.
 // ---------------------------------------------------------------------------
 
 TEST(IopMemoryAccess, LwlLwrAssembleAlignedWord)
@@ -284,4 +283,92 @@ TEST(IopMemoryAccess, ManyLiveRegsSurviveStoreFlush)
 	EXPECT_EQ(h.GetGprInterp(reg::v0), 0x55555555u);
 	EXPECT_EQ(h.GetGprInterp(reg::v1), 0x77777777u);
 	EXPECT_EQ(h.ReadU32(kPhysBase), 0x11111111u);
+}
+
+TEST(IopMemoryAccess, DirtyRegistersAcrossDelaySlotStores)
+{
+	// The unassigned hardware page routes through the device helper and
+	// reads back the stored bits without acknowledging an interrupt.
+	for (u32 addr : {kKseg1Base, 0x1f802000u})
+	{
+		SCOPED_TRACE(addr);
+		for (bool taken : {false, true})
+		{
+			SCOPED_TRACE(taken);
+			for (u32 width : {8u, 16u, 32u})
+			{
+				SCOPED_TRACE(width);
+				JitTestHarness h;
+				const u32 saved = h.ReadU32(addr);
+				h.WriteU32(addr, 0x11223344u);
+				h.SetGpr(reg::a0, addr);
+				h.SetGpr(reg::a1, 0xaabbccddu);
+				h.SetGpr(reg::a2, taken ? 0 : 1);
+				const u32 store = width == 8 ? SB(reg::t1, -3, reg::t0) :
+					width == 16 ? SH(reg::t1, -2, reg::t0) : SW(reg::t1, -4, reg::t0);
+				h.LoadProgram({
+					ADDIU(reg::t0, reg::a0, 4),
+					ADDIU(reg::t1, reg::a1, 1),
+					ADDIU(reg::t2, reg::a1, 2),
+					BEQ(reg::a2, reg::zero, 2),
+					store,
+					ADDIU(reg::v0, reg::zero, 1),
+					ADDU(reg::v1, reg::t1, reg::t2),
+				});
+				h.Run();
+				EXPECT_EQ(h.GetGprJit(reg::v0), taken ? 0u : 1u);
+				EXPECT_EQ(h.GetGprJit(reg::v1), 0xaabbccddu * 2u + 3u);
+				EXPECT_EQ(h.ReadU32(addr), width == 8 ? 0x1122de44u :
+					width == 16 ? 0xccde3344u : 0xaabbccdeu);
+				h.WriteU32(addr, saved);
+			}
+		}
+	}
+}
+
+TEST(IopMemoryAccess, StoreWithSharedBaseAndData)
+{
+	for (u32 addr : {kKseg1Base, 0x1f802000u})
+	{
+		SCOPED_TRACE(addr);
+		JitTestHarness h;
+		const u32 saved = h.ReadU32(addr);
+		h.WriteU32(addr, 0x11223344u);
+		h.SetGpr(reg::a0, addr);
+		h.SetGpr(reg::a1, 10);
+		h.LoadProgram({
+			ADDIU(reg::t0, reg::a0, 4),
+			ADDIU(reg::t1, reg::a1, 1),
+			SW(reg::t0, -4, reg::t0),
+			ADDU(reg::v0, reg::t0, reg::t1),
+			LW(reg::v1, 0, reg::a0),
+		});
+		h.Run();
+		EXPECT_EQ(h.GetGprJit(reg::v0), addr + 15u);
+		EXPECT_EQ(h.GetGprJit(reg::v1), addr + 4u);
+		h.WriteU32(addr, saved);
+	}
+}
+
+TEST(IopMemoryAccess, DelaySlotStoreOfBranchOperand)
+{
+	for (bool taken : {false, true})
+	{
+		SCOPED_TRACE(taken);
+		JitTestHarness h;
+		h.WriteU32(kPhysBase, 0x11223344u);
+		h.SetGpr(reg::a0, kKseg1Base);
+		h.SetGpr(reg::a1, 41);
+		h.SetGpr(reg::a2, taken ? 42 : 43);
+		h.LoadProgram({
+			ADDIU(reg::t0, reg::a1, 1),
+			BEQ(reg::t0, reg::a2, 2),
+			SW(reg::t0, 0, reg::a0),
+			ADDIU(reg::v0, reg::zero, 1),
+			LW(reg::v1, 0, reg::a0),
+		});
+		h.Run();
+		EXPECT_EQ(h.GetGprJit(reg::v0), taken ? 0u : 1u);
+		EXPECT_EQ(h.GetGprJit(reg::v1), 42u);
+	}
 }

@@ -390,33 +390,34 @@ public:
 		return ShaderEntryPoint(Shader());
 	}
 
-	constexpr ShaderConvertSelector SetShader(ShaderConvert shader = ShaderConvert::COPY)
+	// Each of these returns the changed selector and leaves this one as it is.
+	[[nodiscard]] constexpr ShaderConvertSelector SetShader(ShaderConvert shader = ShaderConvert::COPY) const
 	{
 		ShaderConvertSelector tmp = *this;
 		tmp.fields.shader = static_cast<u32>(shader);
 		return tmp;
 	}
 
-	constexpr ShaderConvertSelector SetMask(u8 mask = 0xf) const
+	[[nodiscard]] constexpr ShaderConvertSelector SetMask(u8 mask = 0xf) const
 	{
 		ShaderConvertSelector tmp = *this;
 		tmp.fields.mask = VariableWriteMask() ? (mask & 0xf) : DefaultMask();
 		return tmp;
 	}
 
-	constexpr ShaderConvertSelector SetMask(bool wr, bool wg, bool wb, bool wa) const
+	[[nodiscard]] constexpr ShaderConvertSelector SetMask(bool wr, bool wg, bool wb, bool wa) const
 	{
 		return SetMask((wr ? 1 : 0) | (wg ? 2 : 0) | (wb ? 4 : 0) | (wa ? 8 : 0));
 	}
 
-	constexpr ShaderConvertSelector SetDepthOutput(bool depth_out) const
+	[[nodiscard]] constexpr ShaderConvertSelector SetDepthOutput(bool depth_out) const
 	{
 		ShaderConvertSelector tmp = *this;
 		tmp.fields.depth_out = Float32Output() && depth_out;
 		return tmp;
 	}
 
-	constexpr ShaderConvertSelector SetFilter(Filter filter) const
+	[[nodiscard]] constexpr ShaderConvertSelector SetFilter(Filter filter) const
 	{
 		ShaderConvertSelector tmp = *this;
 		tmp.fields.filter = static_cast<u32>(SupportsBilinear() ? filter : Filter::Nearest);
@@ -616,8 +617,7 @@ struct alignas(16) DisplayConstantBuffer
 	GSVector2 RcpTargetResolution; // +56,zw
 	GSVector2 SourceResolution; // +64,xy
 	GSVector2 RcpSourceResolution; // +72,zw
-	GSVector4 TimeAndPad; // seconds since GS init +76,xyzw
-	// +96
+	// +80
 
 	// assumes that sRect is normalized
 	void SetSource(const GSVector4& sRect, const GSVector2i& sSize)
@@ -634,12 +634,8 @@ struct alignas(16) DisplayConstantBuffer
 		RcpTargetResolution = GSVector2(1.0f) / TargetResolution;
 		TargetSize = GSVector2(dRect.z - dRect.x, dRect.w - dRect.y);
 	}
-	void SetTime(float time)
-	{
-		TimeAndPad = GSVector4(time);
-	}
 };
-static_assert(sizeof(DisplayConstantBuffer) == 96, "DisplayConstantBuffer is correct size");
+static_assert(sizeof(DisplayConstantBuffer) == 80, "DisplayConstantBuffer is correct size");
 
 struct alignas(16) MergeConstantBuffer
 {
@@ -893,6 +889,9 @@ struct alignas(16) GSHWDrawConfig
 				// GS walk lights, and takes their colour, fog and AA1 coverage from the line's record
 				// instead of the vertex colour (GSLineRuns::ConvertQuads). Discards.
 				u32 line_rule : 1;
+
+				// One-to-one depth shuffle. With region_rect, STRange.xy is a signed pixel offset.
+				u32 depth_at_pixel : 1;
 			};
 
 			struct
@@ -1800,6 +1799,7 @@ protected:
 	GSVSyncMode m_vsync_mode = GSVSyncMode::Disabled;
 	bool m_allow_present_throttle = false;
 	bool m_present_has_new_frame = false;
+	bool m_present_has_new_picture = false;
 	struct PresentGeometry
 	{
 		GSVector4i src_rect = GSVector4i::zero(); ///< the game's visible area in GetCurrent(), texture pixels
@@ -1821,6 +1821,20 @@ protected:
 	GSTexture* m_current = nullptr;
 	/// Whether the backend holds a chain, so ApplyShaderChain knows there is one to free.
 	bool m_shader_chain_loaded = false;
+	/// The frame the shader chain ran on this vsync, before it was shaded, for frame generation:
+	/// it generates from this and shades each generated frame itself, so the chain's scanlines and
+	/// masks are drawn onto every frame instead of being interpolated. [out_size] is the size the
+	/// chain drew at (below 100% Shader Resolution, smaller than the shaded GetCurrent()). Set by
+	/// ApplyShaderChain, cleared by every Merge that doesn't run the chain.
+	struct ShaderChainSource
+	{
+		GSTexture* tex = nullptr;
+		GSVector2i out_size = GSVector2i(0, 0);
+		/// What the chain read: [tex]'s size, or smaller below 100% Shader Resolution. A generated
+		/// frame has to go in at this size too; see GSDeviceVK::EndPresent.
+		GSVector2i in_size = GSVector2i(0, 0);
+	};
+	ShaderChainSource m_chain_source;
 	GSTexture* m_cas = nullptr;
 	GSTexture* m_mfx_output = nullptr; ///< MetalFX spatial upscale destination (Metal backend).
 	GSTexture* m_fsr1_easu = nullptr; ///< FSR1 EASU output, at display size; RCAS reads it back.
@@ -1857,6 +1871,13 @@ protected:
 	bool AcquireWindow(bool recreate_window);
 
 	virtual GSTexture* CreateSurface(GSTexture::Usage usage, int width, int height, int levels, GSTexture::Format format) = 0;
+
+	/// Makes tex a colour texture of this size that a compute shader can write, unless it is one already. On failure
+	/// logs name, leaves tex null and returns false.
+	bool ResizeShaderWriteTexture(GSTexture*& tex, int width, int height, const char* name);
+
+	/// Deletes the pooled textures that have not been used for GetPoolMaxAge() frames.
+	void EvictOldPoolTextures();
 
 	virtual void DoMerge(GSTexture* sTex[3], GSVector4* sRect, GSTexture* dTex, GSVector4* dRect, const MergeTopBand* top_band, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c, const Filter filter) = 0;
 	virtual void DoInterlace(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect, ShaderInterlace shader, Filter filter, const InterlaceConstantBuffer& cb) = 0;
@@ -1928,11 +1949,6 @@ protected:
 	// Entry point to the renderer-specific StretchRect code.
 	virtual void DoStretchRect(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect,
 		ShaderConvertSelector shader, Filter filter) = 0;
-	virtual void DoStretchRect(GSTexture* sTex, const GSVector4& sRect, const GSVector4& dRect,
-		PresentShader shader, Filter filter)
-	{
-		pxFailRel("Not implemented");
-	}
 	void DoStretchRectWithAssertions(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect,
 		ShaderConvertSelector shader, Filter filter);
 
@@ -2057,20 +2073,15 @@ public:
 	__fi void SetRuntimeGPUProfile(RuntimeGpuProfile p) { m_runtime_gpu_profile = p; }
 	__fi void SetMobileGPUIdentity(const MobileGpuIdentity& identity) { m_mobile_gpu_identity = identity; }
 	__fi void SetMobileGSTuning(const MobileGsTuning& tuning) { m_mobile_gs_tuning = tuning; }
-	__fi const MobileGpuIdentity& GetMobileGPUIdentity() const { return m_mobile_gpu_identity; }
 	__fi const MobileGsTuning& GetMobileGSTuning() const { return m_mobile_gs_tuning; }
 	__fi void SetMobileDriverProfile(const MobileDriverProfile& profile) { m_mobile_driver_profile = profile; }
 	__fi const MobileDriverProfile& GetMobileDriverProfile() const { return m_mobile_driver_profile; }
-	/// The driver is *known* to have this defect. Diagnostics only — never gate rendering on it,
-	/// because a recorded bug whose mitigation is not integrated yet still has no workaround bit.
-	__fi bool HasMobileDriverBug(DriverBug bug) const { return m_mobile_driver_profile.HasBug(bug); }
-	/// The one call sites should use: "is this mitigation active for this driver". False for every
-	/// device the database has no rule for, so untouched hardware keeps its existing behaviour.
+	/// Whether this mitigation is active for this driver. False for every device the database has no
+	/// rule for, so untouched hardware keeps its existing behaviour.
 	__fi bool UsesMobileDriverWorkaround(DriverWorkaround workaround) const
 	{
 		return m_mobile_driver_profile.UsesWorkaround(workaround);
 	}
-	__fi bool IsConstrainedMobileGPUProfile() const { return m_mobile_gs_tuning.constrained; }
 	__fi RuntimeGpuProfile GetRuntimeGPUProfile() const { return m_runtime_gpu_profile; }
 	__fi bool IsMaliGPUProfile() const { return (m_runtime_gpu_profile == RuntimeGpuProfile::Mali); }
 	__fi bool IsAdrenoGPUProfile() const { return (m_runtime_gpu_profile == RuntimeGpuProfile::Adreno); }
@@ -2088,8 +2099,6 @@ public:
 	// ImGui DisplaySize). Other callers (GS Resize, viewport setup) want the
 	// raw physical dims and should keep using GetWindowWidth/Height.
 	GSVector2i GetPresentationSize() const;
-	__fi s32 GetPresentationWidth() const { return GetPresentationSize().x; }
-	__fi s32 GetPresentationHeight() const { return GetPresentationSize().y; }
 
 	/// Rotation the swap chain images were created with because the surface asked for it (see
 	/// VKSwapChain::GetPreRotation). Invisible to layout: the window size stays in the window's
@@ -2101,9 +2110,11 @@ public:
 	DisplayRotation GetPresentRotation() const;
 	__fi float GetWindowScale() const { return m_window_info.surface_scale; }
 	__fi GSVSyncMode GetVSyncMode() const { return m_vsync_mode; }
-	__fi bool IsPresentThrottleAllowed() const { return m_allow_present_throttle; }
 
 	__fi GSTexture* GetCurrent() const { return m_current; }
+	/// See m_chain_source. tex is null when the chain did not run on this vsync's frame.
+	__fi const ShaderChainSource& GetShaderChainSource() const { return m_chain_source; }
+	__fi void ClearShaderChainSource() { m_chain_source = {}; }
 	__fi GSTexture* GetMAD() const { return m_mad; }
 
 	void Recycle(GSTexture* t);
@@ -2124,6 +2135,12 @@ public:
 
 	/// Returns the graphics API used by this device.
 	virtual RenderAPI GetRenderAPI() const = 0;
+
+	/// A paced transfer may defer submission to a pass boundary or the end of queued work.
+	virtual void EndPacingChain() {}
+	virtual bool HasPendingPacingChain() const { return false; }
+	virtual void SubmitPacingChain() {}
+	virtual void ResetPacing() {}
 
 	/// Returns true if we have a window we're rendering into.
 	virtual bool HasSurface() const = 0;
@@ -2148,6 +2165,7 @@ public:
 		// Assume nothing until the frame is actually composited. Several presents legitimately
 		// carry no new game output — see NotePresentHasNewFrame.
 		m_present_has_new_frame = false;
+		m_present_has_new_picture = false;
 		m_present_geometry = {};
 		return DoBeginPresent(frame_skip);
 	}
@@ -2161,6 +2179,11 @@ public:
 	/// goes through PresentCurrentFrame, which draws the same image again. Neither does a blank,
 	/// a skipped duplicate, or a boot screen with no GS output yet.
 	void NotePresentHasNewFrame() { m_present_has_new_frame = true; }
+
+	/// Record that the present being built shows a picture the game drew since the last present. A field that only
+	/// changes the display registers (a game that draws every second field and changes PMODE on every field) presents the
+	/// picture before again and does not set this, though it does set NotePresentHasNewFrame.
+	void NotePresentHasNewPicture() { m_present_has_new_picture = true; }
 
 	/// How that frame was drawn, recorded with NotePresentHasNewFrame, for frame generation on the
 	/// game's own image: it repeats exactly this scaled blit for each generated frame, so it only
@@ -2256,8 +2279,6 @@ public:
 	GSTexture* CreateRenderTarget(const GSVector2i& size, GSTexture::Format format, bool clear = true, bool prefer_reuse = true);
 	GSTexture* CreateFeedbackTarget(int w, int h, GSTexture::Format format, bool clear = true, bool prefer_reuse = true);
 	GSTexture* CreateFeedbackTarget(const GSVector2i& size, GSTexture::Format format, bool clear = true, bool prefer_reuse = true);
-	GSTexture* CreateShaderWriteTarget(int w, int h, GSTexture::Format format, bool clear = true, bool prefer_reuse = true);
-	GSTexture* CreateShaderWriteTarget(const GSVector2i& size, GSTexture::Format format, bool clear = true, bool prefer_reuse = true);
 	/// stencil: the caller draws with stencil on it (see FeatureSupport::stencil_on_request).
 	GSTexture* CreateDepthStencil(int w, int h, bool clear = true, bool prefer_reuse = true, bool stencil = false);
 	GSTexture* CreateDepthStencil(const GSVector2i& size, bool clear = true, bool prefer_reuse = true, bool stencil = false);
@@ -2306,8 +2327,8 @@ public:
 	void StretchRectAutoMask(GSTexture* sTex, GSTexture* dTex, const GSVector4& dRect, bool red, bool green, bool blue, bool alpha, u32 src_bpp = 32, u32 dst_bpp = 32);
 	void StretchRectAutoMask(GSTexture* sTex, GSTexture* dTex, bool red, bool green, bool blue, bool alpha, u32 src_bpp = 32, u32 dst_bpp = 32);
 
-	/// Performs a screen blit for display. If dTex is null, it assumes you are writing to the system framebuffer/swap chain.
-	virtual void PresentRect(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect, PresentShader shader, float shaderTime, Filter filter) = 0;
+	/// Draws sTex to the window at dRect. Between BeginPresent and EndPresent only.
+	virtual void PresentRect(GSTexture* sTex, const GSVector4& sRect, const GSVector4& dRect, PresentShader shader, Filter filter) = 0;
 
 	/// Same as doing StretchRect for each item, except tries to batch together rectangles in as few draws as possible.
 	/// The provided list should be sorted by texture, the implementations only check if it's the same as the last.
@@ -2352,6 +2373,7 @@ public:
 	/// it like any other.
 	/// The twin of the base drawn just before it may be held back (GSRowEmitter.h) and recorded when something could
 	/// observe it, after later bases on the same targets.
+	/// With CoalesceRenderPasses on this is RenderHW, and the render-pass scheduler may hold the draw.
 	void DrawRow(GSHWDrawConfig& config, GSRowDeviceCache& cache);
 
 
@@ -2400,8 +2422,6 @@ public:
 		return (m_deferred_draw_count != 0 && !m_flushing && DeferredDrawsReference(tex));
 	}
 #endif
-
-	virtual void ClearSamplerCache() = 0;
 
 	void ClearCurrent();
 	void Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, const MergeTopBand* top_band, const GSVector2i& fs, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c);

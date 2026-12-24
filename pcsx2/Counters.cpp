@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include <time.h>
+#include <algorithm>
 #include <cmath>
 
 #include "Common.h"
+#include "GSPace.h"
 #include "R3000A.h"
 #include "Counters.h"
 #include "EECycleRateSampler.h"
@@ -59,6 +61,36 @@ static bool IsProgressiveVideoMode()
 	// Also see "isReallyInterlaced()" in GSState.cpp
 	return !(*(u32*)PS2GS_BASE(GS_SYNCV) & 0x1) || !(*(u32*)PS2GS_BASE(GS_SMODE1) & 0x6000);
 }
+
+// From the vblank start to CSR's change of field.
+static bool s_field_swap_due = false;
+
+static void SwapField(tGS_CSR& csr)
+{
+	if (IsProgressiveVideoMode())
+		csr.SetField();
+	else
+		csr.SwapField();
+}
+
+u32 rcntGetNextFieldCSR(bool registers_are_older)
+{
+	tGS_CSR csr = CSRreg;
+	if (s_field_swap_due)
+		SwapField(csr);
+	// SMODE2: INT and FFMD.
+	const bool single_fields = (*(u32*)PS2GS_BASE(GS_SMODE2) & 3) == 3;
+	if (registers_are_older && single_fields && !IsProgressiveVideoMode() && !GSSMODE1reg.SINT)
+		csr.SwapField();
+	return csr._u32;
+}
+
+#ifdef PCSX2_RECOMPILER_TESTS
+void SetFieldSwapDueForTest(bool due)
+{
+	s_field_swap_due = due;
+}
+#endif
 
 void rcntReset(int index)
 {
@@ -174,6 +206,7 @@ void rcntInit()
 	int i;
 
 	g_FrameCount = 0;
+	s_field_swap_due = false;
 
 	std::memset(counters, 0, sizeof(counters));
 
@@ -439,10 +472,19 @@ static bool RetimeVSync(bool force)
 	return false;
 }
 
-void UpdateVSyncRate(bool force)
+void UpdateVSyncRate()
 {
-	if (RetimeVSync(force))
+	if (RetimeVSync(false))
 		VMManager::Internal::FrameRateChanged();
+}
+
+void ResetVSyncRate()
+{
+	// A different video rate can suspend pacing. Discard the old holds
+	// before the limiter can reschedule them in the new EE event queue.
+	GSPace::OnShutdown();
+	RetimeVSync(true);
+	VMManager::Internal::FrameRateChanged();
 }
 
 #ifdef PCSX2_RECOMPILER_TESTS
@@ -459,74 +501,71 @@ extern bool EnableFMV;
 
 static bool s_last_fmv_state = false;
 
-static __fi void DoFMVSwitch()
+void UpdateCurrentAspectRatio()
 {
-	bool new_fmv_state = s_last_fmv_state;
-	if (EnableFMV)
-	{
-		DevCon.WriteLn("FMV started");
-		new_fmv_state = true;
-		EnableFMV = false;
-	}
-	else if (FMVstarted)
-	{
-		const int diff = cpuRegs.cycle - eecount_on_last_vdec;
-		if (diff > 60000000)
-		{
-			DevCon.WriteLn("FMV ended");
-			new_fmv_state = false;
-			FMVstarted = false;
-		}
-	}
+	// After their first member the two enums list the same shapes in the same order.
+	static_assert(static_cast<u8>(FMVAspectRatioSwitchType::RAuto4_3_3_2) == static_cast<u8>(AspectRatioType::RAuto4_3_3_2) &&
+				  static_cast<u8>(FMVAspectRatioSwitchType::Custom) == static_cast<u8>(AspectRatioType::Custom) &&
+				  static_cast<u8>(FMVAspectRatioSwitchType::MaxCount) == static_cast<u8>(AspectRatioType::MaxCount));
 
-	if (new_fmv_state == s_last_fmv_state)
+	const FMVAspectRatioSwitchType fmv_ratio = EmuConfig.GS.FMVAspectRatioSwitch;
+	EmuConfig.CurrentAspectRatio = (s_last_fmv_state && fmv_ratio != FMVAspectRatioSwitchType::Off) ?
+									   static_cast<AspectRatioType>(fmv_ratio) :
+									   EmuConfig.GS.AspectRatio;
+}
+
+static void SetFMVState(bool playing)
+{
+	if (playing == s_last_fmv_state)
 		return;
 
-	s_last_fmv_state = new_fmv_state;
+	s_last_fmv_state = playing;
 
-	switch (EmuConfig.GS.FMVAspectRatioSwitch)
-	{
-		case FMVAspectRatioSwitchType::Off:
-			break;
-		case FMVAspectRatioSwitchType::RAuto4_3_3_2:
-			EmuConfig.CurrentAspectRatio = new_fmv_state ? AspectRatioType::RAuto4_3_3_2 : EmuConfig.GS.AspectRatio;
-			break;
-		case FMVAspectRatioSwitchType::R4_3:
-			EmuConfig.CurrentAspectRatio = new_fmv_state ? AspectRatioType::R4_3 : EmuConfig.GS.AspectRatio;
-			break;
-		case FMVAspectRatioSwitchType::R16_9:
-			EmuConfig.CurrentAspectRatio = new_fmv_state ? AspectRatioType::R16_9 : EmuConfig.GS.AspectRatio;
-			break;
-		case FMVAspectRatioSwitchType::R10_7:
-			EmuConfig.CurrentAspectRatio = new_fmv_state ? AspectRatioType::R10_7 : EmuConfig.GS.AspectRatio;
-			break;
-		case FMVAspectRatioSwitchType::R21_9:
-			EmuConfig.CurrentAspectRatio = new_fmv_state ? AspectRatioType::R21_9 : EmuConfig.GS.AspectRatio;
-			break;
-		case FMVAspectRatioSwitchType::R20_9:
-			EmuConfig.CurrentAspectRatio = new_fmv_state ? AspectRatioType::R20_9 : EmuConfig.GS.AspectRatio;
-			break;
-		case FMVAspectRatioSwitchType::R19_5_9:
-			EmuConfig.CurrentAspectRatio = new_fmv_state ? AspectRatioType::R19_5_9 : EmuConfig.GS.AspectRatio;
-			break;
-		case FMVAspectRatioSwitchType::Custom:
-			EmuConfig.CurrentAspectRatio = new_fmv_state ? AspectRatioType::Custom : EmuConfig.GS.AspectRatio;
-			break;
-		default:
-			break;
-	}
+	// With no shape chosen for videos, the current one stays: the player may have picked it with the hotkey.
+	if (EmuConfig.GS.FMVAspectRatioSwitch != FMVAspectRatioSwitchType::Off)
+		UpdateCurrentAspectRatio();
 
-	if (EmuConfig.Gamefixes.SoftwareRendererFMVHack && EmuConfig.GS.UseHardwareRenderer())
+	if (EmuConfig.Gamefixes.SoftwareRendererFMVHack && EmuConfig.GS.UseHardwareRenderer() && MTGS::IsOpen())
 	{
 		DevCon.Warning("FMV Switch");
 		// we don't use the sw toggle here, because it'll change back to auto if set to sw
-		MTGS::SetSoftwareRendering(new_fmv_state, new_fmv_state ? GSInterlaceMode::AdaptiveTFF : EmuConfig.GS.InterlaceMode, false);
+		MTGS::SetSoftwareRendering(playing, playing ? GSInterlaceMode::AdaptiveTFF : EmuConfig.GS.InterlaceMode, false);
+	}
+}
+
+void StopFMV()
+{
+	EnableFMV = false;
+	FMVstarted = false;
+	SetFMVState(false);
+}
+
+static __fi void DoFMVSwitch()
+{
+	if (EnableFMV)
+	{
+		DevCon.WriteLn("FMV started");
+		EnableFMV = false;
+		SetFMVState(true);
+	}
+	else if (FMVstarted)
+	{
+		// A state from before the last picture takes the cycle back behind it. The picture then counts as one of now.
+		eecount_on_last_vdec = std::min(eecount_on_last_vdec, cpuRegs.cycle);
+		if (cpuRegs.cycle - eecount_on_last_vdec > 60000000)
+		{
+			DevCon.WriteLn("FMV ended");
+			StopFMV();
+		}
 	}
 }
 
 template <IopThreadMode M>
 static __fi void VSyncStart(u64 sCycle)
 {
+	if (GSPace::Active())
+		GSPace::OnVSyncStart(sCycle);
+
 	// End-of-frame tasks.
 	DoFMVSwitch();
 	VMManager::Internal::VSyncOnCPUThread();
@@ -535,6 +574,8 @@ static __fi void VSyncStart(u64 sCycle)
 	if (!VMManager::Internal::IsExecutionInterrupted())
 	{
 		VMManager::Internal::Throttle(true);
+		if (GSPace::PacingOn())
+			GSPace::OnLimiterDone();
 	}
 	else
 	{
@@ -548,6 +589,8 @@ static __fi void VSyncStart(u64 sCycle)
 	{
 		gsPostVsyncStart(); // MUST be after framelimit; doing so before causes funk with frame times!
 	}
+	// After that: if the packet of the field before still waited it went there, with that field's CSR.
+	s_field_swap_due = !GSSMODE1reg.SINT;
 
 	// Poll input after MTGS frame push, just in case it has to stall to catch up.
 	VMManager::Internal::PollInputOnCPUThread();
@@ -599,14 +642,13 @@ static __fi void VSyncStart(u64 sCycle)
 
 static __fi void GSVSync()
 {
+	s_field_swap_due = false;
+
 	// CSR is swapped and GS vBlank IRQ is triggered roughly 3.5 hblanks after VSync Start
 	if (GSSMODE1reg.SINT)
 		return;
 
-	if (IsProgressiveVideoMode())
-		CSRreg.SetField();
-	else
-		CSRreg.SwapField();
+	SwapField(CSRreg);
 
 	if (!CSRreg.VSINT)
 	{
@@ -620,6 +662,8 @@ template <IopThreadMode M>
 static __fi void VSyncEnd(u64 sCycle)
 {
 	EECNT_LOG("    ================  EE COUNTER VSYNC END (frame: %d)  ================", g_FrameCount);
+	gsVblankEnd(); // before the framelimit, which can sleep here
+
 	if (!VMManager::Internal::IsExecutionInterrupted())
 	{
 		VMManager::Internal::Throttle(false);
@@ -629,6 +673,9 @@ static __fi void VSyncEnd(u64 sCycle)
 		PerformanceMetrics::OnFrameWorkPaused();
 		EECycleRateSampler::OnFrameNotThrottled();
 	}
+
+	if (GSPace::PacingOn())
+		GSPace::OnVSyncEnd(sCycle);
 
 	if (EmuConfig.GS.AdvancedFrameDisplay)
 	{
@@ -1184,18 +1231,13 @@ bool SaveStateBase::rcntFreeze()
 
 	if (IsLoading())
 	{
-		// DELETEME after 2026-12-01: transitional repair for old poisoned states.
-		// Repair states poisoned by the old u32 rcntSyncCounter blowup (baseline one
-		// full 2^32 epoch in the future, count far outside the 16-bit domain): snap
-		// the baseline back to now and re-fold the count, or the counter stays dead
-		// until cycle crosses the bogus baseline. cpuRegs is thawed before us, so
-		// cpuRegs.cycle is the loaded state's own clock here.
-		//
-		// The trigger (cross-thread ExitExecution warping the EE clock backwards)
-		// was fixed 2026-08-09, so no new state can carry this scar; this block
-		// only heals .p2s files saved by builds older than that. Once those have
-		// aged out (a few months of releases), delete the loop below — the guard
-		// in rcntSyncCounter stays.
+		// Players keep states from builds before 2026-08-09, and in some of those a counter's
+		// baseline is a full 2^32 cycles in the future and its count far outside 16 bits. The
+		// counter would stand still until the cycle reaches the baseline. Nothing else in the
+		// file tells such a state from a good one, so every load is checked: the baseline
+		// moves back to now and the count is folded into 16 bits. cpuRegs is loaded before
+		// this, so cpuRegs.cycle is the state's own clock. The loop has to stay for as long as
+		// those states have to load.
 		for (int i = 0; i < 4; i++)
 		{
 			bool repaired = false;

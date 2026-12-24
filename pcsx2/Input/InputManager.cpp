@@ -21,12 +21,14 @@
 
 #include "fmt/format.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <memory>
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -106,7 +108,7 @@ namespace InputManager
 	static void PrettifyInputBindingPart(const std::string_view binding, SmallString& ret, bool& changed, bool use_icons);
 	static std::shared_ptr<InputBinding> AddBinding(const std::string_view binding, const InputEventHandler& handler);
 	// Will also apply SDL2-SDL3 migrations and update the provided section & key
-	static void AddBindings(const std::vector<std::string>& bindings, const InputEventHandler& handler,
+	static std::vector<std::shared_ptr<InputBinding>> AddBindings(const std::vector<std::string>& bindings, const InputEventHandler& handler,
 		InputBindingInfo::Type binding_type, SettingsInterface& si, const char* section, const char* key, bool is_profile);
 	static bool ParseBindingAndGetSource(const std::string_view binding, InputBindingKey* key, InputSource** source);
 
@@ -136,6 +138,7 @@ namespace InputManager
 using BindingMap = std::unordered_multimap<InputBindingKey, std::shared_ptr<InputBinding>, InputBindingKeyHash>;
 using VibrationBindingArray = std::vector<PadVibrationBinding>;
 static BindingMap s_binding_map;
+static std::vector<std::shared_ptr<InputBinding>> s_turbo_bindings;
 static VibrationBindingArray s_pad_vibration_array;
 static std::mutex s_binding_map_write_lock;
 
@@ -609,7 +612,7 @@ std::shared_ptr<InputBinding> InputManager::AddBinding(const std::string_view bi
 	return ibinding;
 }
 
-void InputManager::AddBindings(const std::vector<std::string>& bindings, const InputEventHandler& handler,
+std::vector<std::shared_ptr<InputBinding>> InputManager::AddBindings(const std::vector<std::string>& bindings, const InputEventHandler& handler,
 	InputBindingInfo::Type binding_type, SettingsInterface& si, const char* section, const char* key, bool is_profile)
 {
 	std::vector<std::shared_ptr<InputBinding>> ibindings;
@@ -668,6 +671,7 @@ void InputManager::AddBindings(const std::vector<std::string>& bindings, const I
 			}
 		}
 	}
+	return ibindings;
 }
 
 // ------------------------------------------------------------------------
@@ -865,8 +869,26 @@ std::vector<const HotkeyInfo*> InputManager::GetHotkeyList()
 	return ret;
 }
 
+static bool TurboHeld()
+{
+	return std::any_of(s_turbo_bindings.begin(), s_turbo_bindings.end(),
+		[](const auto& binding) { return binding->current_mask == binding->full_mask; });
+}
+
+void InputManager::ClearTurboBindings()
+{
+	for (const auto& binding : s_turbo_bindings)
+	{
+		if (binding->current_mask == binding->full_mask)
+			binding->current_mask = 0;
+	}
+}
+
 void InputManager::AddHotkeyBindings(SettingsInterface& si, bool is_profile)
 {
+	auto previous = std::exchange(s_turbo_bindings, {});
+	if (!VMManager::HasValidVM())
+		previous.clear();
 	for (const HotkeyInfo* hotkey_list : s_hotkey_list)
 	{
 		for (const HotkeyInfo* hotkey = hotkey_list; hotkey->name != nullptr; hotkey++)
@@ -875,9 +897,34 @@ void InputManager::AddHotkeyBindings(SettingsInterface& si, bool is_profile)
 			if (bindings.empty())
 				continue;
 
-			AddBindings(bindings, InputButtonEventHandler{hotkey->handler}, InputBindingInfo::Type::Button, si, "Hotkeys", hotkey->name, is_profile);
+			auto added = AddBindings(bindings, InputButtonEventHandler{hotkey->handler},
+				InputBindingInfo::Type::Button, si, "Hotkeys", hotkey->name, is_profile);
+			if (std::string_view(hotkey->name) != "HoldTurbo")
+				continue;
+
+			// Settings reloads rebuild the map even when the binding is unchanged.
+			// Keep its chord state so the release still reaches the handler.
+			for (auto& binding : added)
+			{
+				if (!binding)
+					continue;
+				for (const auto& old : previous)
+				{
+					if (old->num_keys == binding->num_keys && std::equal(old->keys, old->keys + old->num_keys, binding->keys))
+						binding->current_mask = old->current_mask;
+				}
+				binding->handler = InputButtonEventHandler{[hotkey, key = binding.get()](s32 pressed) {
+					if (pressed < 0 || VMManager::GetState() != VMState::Running)
+						key->current_mask = 0;
+					if (pressed > 0 || !TurboHeld())
+						hotkey->handler(pressed);
+				}};
+				s_turbo_bindings.push_back(std::move(binding));
+			}
 		}
 	}
+	if (!previous.empty() && !TurboHeld())
+		VMManager::Internal::CancelTurboHold();
 }
 
 void InputManager::AddPadBindings(SettingsInterface& si, u32 pad_index, bool is_profile, SettingsInterface* nav_si)
@@ -1466,6 +1513,18 @@ void InputManager::OnInputDeviceConnected(const std::string_view identifier, con
 
 void InputManager::OnInputDeviceDisconnected(const InputBindingKey key, const std::string_view identifier)
 {
+	for (const auto& binding : s_turbo_bindings)
+	{
+		for (u32 i = 0; i < binding->num_keys; i++)
+		{
+			const auto& part = binding->keys[i];
+			if (part.source_type == key.source_type && part.source_index == key.source_index)
+				binding->current_mask = 0;
+		}
+	}
+	if (!TurboHeld())
+		VMManager::Internal::CancelTurboHold();
+
 	if (VMManager::HasValidVM())
 		USB::InputDeviceDisconnected(identifier);
 
@@ -1491,11 +1550,13 @@ void InputManager::SetUSBVibrationIntensity(u32 port, float large_or_single_moto
 // The Android pad is fed by the custom JNI input path, not an input source with motor
 // bindings (this is why rumble did nothing after the mono migration). Forward intensity
 // changes straight to the gamepad's Android vibrator via onPadRumble (NativeApp routes
-// them to that player's controller, or the handheld's own haptic as a fallback). Deduped
-// per pad to match the Java one-shot model (RUMBLE_MS re-issued only on change, cancelled
-// on 0). NOT the libretro core, even on Android: it is linked without the JNI layer, so
+// them to that player's controller, or the handheld's own haptic as a fallback). Java plays
+// a level as one vibration of RUMBLE_MS and cancels it on 0; RumbleRelay sends what changes
+// and what is held. NOT the libretro core, even on Android: it is linked without the JNI layer, so
 // there is no vibrator at this end of the call - it uses the frontend's interface below.
 #include "Input/AndroidNativeRumble.h"
+static RumbleRelay s_android_rumble;
+static_assert(RumbleRelay::NUM_PADS == Pad::NUM_CONTROLLER_PORTS);
 #endif
 
 #if defined(__APPLE__) && TARGET_OS_IPHONE
@@ -1512,6 +1573,11 @@ extern "C" void ARMSX2_iOSUpdatePadVibration(u32 pad_index, float large_intensit
 
 void InputManager::SetPadVibrationIntensity(u32 pad_index, float large_or_single_motor_intensity, float small_motor_intensity)
 {
+	// The IOP thread posts a pad's levels, so those of its last poll can arrive after PauseVibration and would
+	// start the motors again. A pad gives them at every poll. A USB device gives a level once, so it is kept.
+	if (pad_index < Pad::NUM_CONTROLLER_PORTS && VMManager::GetState() != VMState::Running)
+		return;
+
 #ifdef ARMSX2_NX
 	HorizonHost::SetPadVibration(pad_index, large_or_single_motor_intensity, small_motor_intensity);
 #endif
@@ -1521,12 +1587,9 @@ void InputManager::SetPadVibrationIntensity(u32 pad_index, float large_or_single
 #if defined(__ANDROID__) && !defined(ENABLE_LIBRETRO)
 	if (pad_index < Pad::NUM_CONTROLLER_PORTS)
 	{
-		static float s_android_last[Pad::NUM_CONTROLLER_PORTS][2] = {};
-		if (s_android_last[pad_index][0] != large_or_single_motor_intensity ||
-			s_android_last[pad_index][1] != small_motor_intensity)
+		if (s_android_rumble.Set(pad_index, large_or_single_motor_intensity, small_motor_intensity,
+				Common::Timer::ConvertValueToSeconds(Common::Timer::GetCurrentValue())))
 		{
-			s_android_last[pad_index][0] = large_or_single_motor_intensity;
-			s_android_last[pad_index][1] = small_motor_intensity;
 			Native::onPadRumble(static_cast<int>(pad_index),
 				static_cast<int>(large_or_single_motor_intensity * 255.0f + 0.5f),
 				static_cast<int>(small_motor_intensity * 255.0f + 0.5f));
@@ -1536,8 +1599,7 @@ void InputManager::SetPadVibrationIntensity(u32 pad_index, float large_or_single
 #ifdef ENABLE_LIBRETRO
 	// Pads only. The USB entry point above maps its ports past NUM_CONTROLLER_PORTS,
 	// and a libretro port number means a controller - there is nothing for a trance
-	// vibrator to be. (Its intensities are also raw 0..255, not the 0..1 everything
-	// else passes, which would come out of the scale below as a solid 65535.)
+	// vibrator to be.
 	if (pad_index < Pad::NUM_CONTROLLER_PORTS)
 		Host::SetPadVibration(pad_index, large_or_single_motor_intensity, small_motor_intensity);
 #endif
@@ -1595,6 +1657,14 @@ void InputManager::PauseVibration()
 	// rumbling when you opened the menu keeps rumbling behind it.
 	for (u32 pad_index = 0; pad_index < Pad::NUM_CONTROLLER_PORTS; pad_index++)
 		ARMSX2_iOSUpdatePadVibration(pad_index, 0.0f, 0.0f);
+#endif
+#if defined(__ANDROID__) && !defined(ENABLE_LIBRETRO)
+	// A DualShock 3, DualShock 4 or DualSense on USB runs its motors until it is told to stop.
+	for (u32 pad_index = 0; pad_index < Pad::NUM_CONTROLLER_PORTS; pad_index++)
+	{
+		if (s_android_rumble.Stop(pad_index))
+			Native::onPadRumble(static_cast<int>(pad_index), 0, 0);
+	}
 #endif
 #ifdef ENABLE_LIBRETRO
 	// Same reason, and it matters more here: the frontend's rumble state is sticky -

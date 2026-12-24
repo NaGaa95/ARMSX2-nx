@@ -127,6 +127,14 @@ void AutoTuneApplier::CancelTrial(bool apply)
 		m_env.ApplySettings();
 }
 
+bool AutoTuneApplier::CancelGovernorTrial()
+{
+	if (!m_trial_active || m_trial_lever != AutoTuneLever::EeGovernor)
+		return false;
+	CancelTrial(false);
+	return true;
+}
+
 void AutoTuneApplier::RestoreTrialKey()
 {
 	// The display scale was never in the trial layer; it is in the host.
@@ -261,7 +269,7 @@ void AutoTuneApplier::Keep(const AutoTuneAction& action)
 	}
 	else
 	{
-		// No settings file to write (no disc CRC, or it could not be saved). The value stays in the trial layer
+		// No settings file to write (no disc CRC, or it could not be read or saved). The value stays in the trial layer
 		// and holds for this session only.
 		m_trial_active = false;
 		m_trial_previous.reset();
@@ -385,6 +393,16 @@ bool AutoTune::TrialWasMeasured(AutoTuneLever lever, uint32_t governor_transitio
 	return governor_transitions_now != governor_transitions_at_start;
 }
 
+u32 AutoTune::GameFileCRC(u32 disc_crc, u32 elf_crc, bool arcade)
+{
+	return (disc_crc != 0 || arcade) ? disc_crc : elf_crc;
+}
+
+u32 AutoTune::RunningGameFileCRC()
+{
+	return GameFileCRC(VMManager::GetDiscCRC(), VMManager::GetCurrentCRC(), ArcadeInput::IsActive());
+}
+
 namespace
 {
 	std::mutex s_file_mutex;
@@ -393,34 +411,11 @@ namespace
 	std::string RunningGameFilePath()
 	{
 		const std::string serial = VMManager::GetSerialForGameSettings();
-		u32 crc = VMManager::GetDiscCRC();
-		if (crc == 0)
-			crc = VMManager::GetCurrentCRC();
+		const u32 crc = AutoTune::RunningGameFileCRC();
 		if (crc == 0 && !(ArcadeInput::IsActive() && !serial.empty()))
 			return {};
 
-		std::string path = VMManager::GetGameSettingsPath(serial, crc);
-		// A game whose settings still live in the old CRC-only file keeps them there: a new file under the
-		// serial would take over from it and drop what the player had set.
-		if (!FileSystem::FileExists(path.c_str()) && !ArcadeInput::IsActive())
-		{
-			std::string legacy = VMManager::GetGameSettingsPath({}, crc);
-			if (FileSystem::FileExists(legacy.c_str()))
-				path = std::move(legacy);
-		}
-		return path;
-	}
-
-	std::string FilePathFor(const std::string& serial, u32 crc)
-	{
-		std::string path = VMManager::GetGameSettingsPath(serial, crc);
-		if (!FileSystem::FileExists(path.c_str()))
-		{
-			std::string legacy = VMManager::GetGameSettingsPath({}, crc);
-			if (crc != 0 && FileSystem::FileExists(legacy.c_str()))
-				path = std::move(legacy);
-		}
-		return path;
+		return VMManager::FindGameSettingsPath(serial, crc);
 	}
 
 	class VmEnv final : public AutoTuneEnv
@@ -787,6 +782,19 @@ void AutoTune::OnResumed()
 	Rt().m_pending_resume = true;
 }
 
+bool AutoTune::CancelGovernorTrial()
+{
+	Runtime& rt = Rt();
+	if (!rt.m_applier.CancelGovernorTrial())
+		return false;
+
+	// The settings apply is already in progress. Undo the layer without a recursive apply
+	// or a rejection, and discard the controller's request to undo that same trial.
+	rt.m_controller.OnDisturbance(AutoTuneDisturbance::SettingsChange);
+	rt.m_sampler.ResetLive();
+	return true;
+}
+
 void AutoTune::OnSettingsApplied()
 {
 	Runtime& rt = Rt();
@@ -875,7 +883,11 @@ bool AutoTune::EditRunningGameFile(const std::function<void(SettingsInterface&)>
 
 	std::lock_guard lock(s_file_mutex);
 	INISettingsInterface ini(path);
-	ini.Load(); // a game with no file yet starts from an empty one
+	if (!ini.Reload()) // true for a game with no file yet, which gets one
+	{
+		Console.Warning("AutoTune: cannot read '%s'; it stays as it is.", path.c_str());
+		return false;
+	}
 	edit(ini);
 	return ini.Save();
 }
@@ -883,7 +895,7 @@ bool AutoTune::EditRunningGameFile(const std::function<void(SettingsInterface&)>
 AutoTune::ResetResult AutoTune::ResetForGame(const std::string& serial, u32 crc)
 {
 	ResetResult result;
-	const std::string path = FilePathFor(serial, crc);
+	const std::string path = VMManager::FindGameSettingsPath(serial, crc);
 
 	{
 		std::lock_guard lock(s_file_mutex);
@@ -918,7 +930,7 @@ std::vector<std::string> AutoTune::DescribeForGame(const std::string& serial, u3
 {
 	std::vector<std::string> lines;
 	{
-		const std::string path = FilePathFor(serial, crc);
+		const std::string path = VMManager::FindGameSettingsPath(serial, crc);
 		std::lock_guard lock(s_file_mutex);
 		INISettingsInterface ini(path);
 		if (FileSystem::FileExists(path.c_str()) && ini.Load())

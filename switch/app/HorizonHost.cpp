@@ -631,3 +631,7 @@ END_HOTKEY_LIST()
 void VMManager::Internal::ResetVMHotkeyState()
 {
 }
+
+void VMManager::Internal::CancelTurboHold()
+{
+}

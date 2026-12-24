@@ -294,6 +294,10 @@ __ri void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, f
 	// A Custom preset with nothing but Device Stats ticked is reachable, and it lands here.
 	enabled_lines |= static_cast<u32>(ARMSX2_iOSShouldShowDeviceStatsOverlay()) << 11;
 #endif
+#ifdef _WIN32
+	// Only this renderer has a debug line.
+	enabled_lines |= static_cast<u32>(GSConfig.OsdShowGPUDebug && g_gs_device->GetRenderAPI() == RenderAPI::D3D12) << 13;
+#endif
 	// Frame generation gets its OWN bit rather than riding on one of the toggles above, for two
 	// reasons: it is driven by the LSFG setting and not by any OsdShow* flag, and the shrink-to-fit
 	// below keys off this word changing — sharing a bit would leave the block sized for the wrong
@@ -485,7 +489,8 @@ __ri void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, f
 		if (s_last_update_timer.GetTimeNanoseconds() >= UPDATE_INTERVAL)
 		{
 			s_last_update_timer.Reset();
-			const float speed = PerformanceMetrics::GetSpeed();
+			// While the panel lock runs the game at the panel's rate, full speed is that rate.
+			const float speed = PerformanceMetrics::GetSpeed() / VMManager::GetFollowedRate();
 
 			s_speed_line.clear();
 			s_thermal_line.clear();
@@ -620,7 +625,7 @@ __ri void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, f
 				GSgetStats(s_gs_stats_line);
 				GSgetMemoryStats(s_gs_memory_stats_line);
 				s_gs_frame_times_line.format("{} QF | Min: {:.2f}ms | Avg: {:.2f}ms | Max: {:.2f}ms",
-					MTGS::GetCurrentVsyncQueueSize() - 1, // subtract one for the current frame
+					std::max(MTGS::GetCurrentVsyncQueueSize() - 1, 0), // subtract one for the current frame, if it still counts
 					PerformanceMetrics::GetMinimumFrameTime(),
 					PerformanceMetrics::GetAverageFrameTime(),
 					PerformanceMetrics::GetMaximumFrameTime());

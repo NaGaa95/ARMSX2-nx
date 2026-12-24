@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Common.h"
+#include "DebugTools/PinePacket.h"
 #include "VUops.h"
 #include "GS.h"
 #include "Gif_Unit.h"
@@ -931,11 +932,10 @@ static __fi void _vuMINIw(VURegs* VU) { applyMinMaxBroadcast<fp_min>(VU, VU->VF[
 // The OP ops are ordinary four-lane FMACs whose operands are rotated:
 //
 //     fsRot = (Fs.y, Fs.z, Fs.x, Fs.w)
-//     ftRot = (Ft.z, Ft.x, Ft.y, +0.0)
+//     ftRot = (Ft.z, Ft.x, Ft.y, I)
 //
-// Lane w's second multiplicand is a hard +0, not Ft.w, so the product there is
-// a zero carrying Fs.w's sign and nothing of Ft: a negative Fs.w raises MAC S
-// on w, and a negative Ft.w moves nothing.
+// Lane w's second multiplicand is the I register, not Ft.w. In micro mode it is
+// the I that MULi on the same pair would read.
 struct VuOpOperands
 {
 	u32 fs[4], ft[4];
@@ -944,7 +944,7 @@ struct VuOpOperands
 static __fi VuOpOperands _vuOpRotate(const VURegs* VU)
 {
 	return {{VU->VF[_Fs_].i.y, VU->VF[_Fs_].i.z, VU->VF[_Fs_].i.x, VU->VF[_Fs_].i.w},
-		{VU->VF[_Ft_].i.z, VU->VF[_Ft_].i.x, VU->VF[_Ft_].i.y, 0}};
+		{VU->VF[_Ft_].i.z, VU->VF[_Ft_].i.x, VU->VF[_Ft_].i.y, VU->VI[REG_I].UL}};
 }
 
 static __fi void _vuOPMULA(VURegs* VU)
@@ -1257,6 +1257,12 @@ __fi u32* GET_VU_MEM(VURegs* VU, u32 addr) // non-static, also used by sVU for n
 		return (u32*)(vuRegs[0].Mem + (addr & 0xfff)); // for addr 0x0000 to 0x4000 just wrap around
 }
 
+static __fi void ObserveVuAccess(VURegs* VU, const void* ptr, bool write, bool integerLoad = false)
+{
+	if (VU == &VU1 && PinePacket::VuActive()) [[unlikely]]
+		PinePacket::VuAccess(ptr, (VU->VI[REG_TPC].UL - 8) & 0x3ff8, VU->code, write, integerLoad);
+}
+
 static __ri void _vuLQ(VURegs* VU)
 {
 	if (_Ft_ == 0)
@@ -1270,6 +1276,7 @@ static __ri void _vuLQ(VURegs* VU)
 	if (_Y) VU->VF[_Ft_].UL[1] = ptr[1];
 	if (_Z) VU->VF[_Ft_].UL[2] = ptr[2];
 	if (_W) VU->VF[_Ft_].UL[3] = ptr[3];
+	ObserveVuAccess(VU, ptr, false);
 }
 
 static __ri void _vuLQD(VURegs* VU)
@@ -1290,6 +1297,7 @@ static __ri void _vuLQD(VURegs* VU)
 	if (_Y) VU->VF[_Ft_].UL[1] = ptr[1];
 	if (_Z) VU->VF[_Ft_].UL[2] = ptr[2];
 	if (_W) VU->VF[_Ft_].UL[3] = ptr[3];
+	ObserveVuAccess(VU, ptr, false);
 }
 
 static __ri void _vuLQI(VURegs* VU)
@@ -1303,8 +1311,9 @@ static __ri void _vuLQI(VURegs* VU)
 		if (_Y) VU->VF[_Ft_].UL[1] = ptr[1];
 		if (_Z) VU->VF[_Ft_].UL[2] = ptr[2];
 		if (_W) VU->VF[_Ft_].UL[3] = ptr[3];
+		ObserveVuAccess(VU, ptr, false);
 	}
-	if (_Fs_ != 0)
+	if (_Is_ != 0)
 		VU->VI[_Is_].US[0]++;
 }
 
@@ -1317,13 +1326,14 @@ static __ri void _vuSQ(VURegs* VU)
 	if (_Y) ptr[1] = VU->VF[_Fs_].UL[1];
 	if (_Z) ptr[2] = VU->VF[_Fs_].UL[2];
 	if (_W) ptr[3] = VU->VF[_Fs_].UL[3];
+	ObserveVuAccess(VU, ptr, true);
 }
 
 static __ri void _vuSQD(VURegs* VU)
 {
 	_vuBackupVI(VU, _It_);
 	const u16 stepped = (u16)(VU->VI[_It_].US[0] - 1);
-	if (_Ft_ != 0)
+	if (_It_ != 0)
 		VU->VI[_It_].US[0] = stepped;
 	u32 addr = (stepped * 16);
 	u32* ptr = (u32*)GET_VU_MEM(VU, addr);
@@ -1331,6 +1341,7 @@ static __ri void _vuSQD(VURegs* VU)
 	if (_Y) ptr[1] = VU->VF[_Fs_].UL[1];
 	if (_Z) ptr[2] = VU->VF[_Fs_].UL[2];
 	if (_W) ptr[3] = VU->VF[_Fs_].UL[3];
+	ObserveVuAccess(VU, ptr, true);
 }
 
 static __ri void _vuSQI(VURegs* VU)
@@ -1342,7 +1353,8 @@ static __ri void _vuSQI(VURegs* VU)
 	if (_Y) ptr[1] = VU->VF[_Fs_].UL[1];
 	if (_Z) ptr[2] = VU->VF[_Fs_].UL[2];
 	if (_W) ptr[3] = VU->VF[_Fs_].UL[3];
-	if(_Ft_ != 0) VU->VI[_It_].US[0]++;
+	ObserveVuAccess(VU, ptr, true);
+	if(_It_ != 0) VU->VI[_It_].US[0]++;
 }
 
 static __ri void _vuILW(VURegs* VU)
@@ -1357,6 +1369,7 @@ static __ri void _vuILW(VURegs* VU)
 	u16* ptr = (u16*)GET_VU_MEM(VU, addr);
 
 	VU->VI[_It_].US[0] = ptr[VuIlwLaneOffset(VU->code) >> 1];
+	ObserveVuAccess(VU, ptr, false, true);
 }
 
 static __fi void _vuISW(VURegs* VU)
@@ -1368,6 +1381,7 @@ static __fi void _vuISW(VURegs* VU)
 	if (_Y) { ptr[2] = VU->VI[_It_].US[0]; ptr[3] = 0; }
 	if (_Z) { ptr[4] = VU->VI[_It_].US[0]; ptr[5] = 0; }
 	if (_W) { ptr[6] = VU->VI[_It_].US[0]; ptr[7] = 0; }
+	ObserveVuAccess(VU, ptr, true);
 }
 
 static __ri void _vuILWR(VURegs* VU)
@@ -1381,6 +1395,7 @@ static __ri void _vuILWR(VURegs* VU)
 	u16* ptr = (u16*)GET_VU_MEM(VU, addr);
 
 	VU->VI[_It_].US[0] = ptr[VuIlwLaneOffset(VU->code) >> 1];
+	ObserveVuAccess(VU, ptr, false, true);
 }
 
 static __ri void _vuISWR(VURegs* VU)
@@ -1391,6 +1406,7 @@ static __ri void _vuISWR(VURegs* VU)
 	if (_Y) { ptr[2] = VU->VI[_It_].US[0]; ptr[3] = 0; }
 	if (_Z) { ptr[4] = VU->VI[_It_].US[0]; ptr[5] = 0; }
 	if (_W) { ptr[6] = VU->VI[_It_].US[0]; ptr[7] = 0; }
+	ObserveVuAccess(VU, ptr, true);
 }
 
 /* code contributed by _Riff_
@@ -1444,10 +1460,11 @@ static __ri void _vuRGET(VURegs* VU)
 
 static __ri void _vuRNEXT(VURegs* VU)
 {
+	AdvanceLFSR(VU);
+
 	if (_Ft_ == 0)
 		return;
 
-	AdvanceLFSR(VU);
 	if (_X) VU->VF[_Ft_].UL[0] = VU->VI[REG_R].UL;
 	if (_Y) VU->VF[_Ft_].UL[1] = VU->VI[REG_R].UL;
 	if (_Z) VU->VF[_Ft_].UL[2] = VU->VI[REG_R].UL;
@@ -2018,9 +2035,9 @@ static __ri void _vuXITOP(VURegs* VU)
 		return;
 
 	if (VU == &VU1 && THREAD_VU1)
-		VU->VI[_It_].US[0] = vu1Thread.vifRegs.itop;
+		VU->VI[_It_].US[0] = vu1Thread.vifRegs.itop & 0x3ff;
 	else
-		VU->VI[_It_].US[0] = VU->GetVifRegs().itop;
+		VU->VI[_It_].US[0] = VU->GetVifRegs().itop & ((VU == &VU1) ? 0x3ff : 0xff);
 }
 
 void _vuXGKICKTransfer(s32 cycles, bool flush)
@@ -2073,13 +2090,13 @@ void _vuXGKICKTransfer(s32 cycles, bool flush)
 		/*if (THREAD_VU1)
 		{
 			if ((transfersize * 0x10) < VU1.xgkicksizeremaining)
-				gifUnit.gifPath[GIF_PATH_1].CopyGSPacketData(&VU1.Mem[VU1.xgkickaddr], transfersize * 0x10, true);
+				gifUnit.gifPath[GIF_PATH_1].CopyGSPacketData(&VU1.Mem[VU1.xgkickaddr], transfersize * 0x10);
 			else
-				gifUnit.TransferGSPacketData(GIF_TRANS_XGKICK, &vuRegs[1].Mem[VU1.xgkickaddr], transfersize * 0x10, true);
+				gifUnit.TransferGSPacketData(GIF_TRANS_XGKICK, &vuRegs[1].Mem[VU1.xgkickaddr], transfersize * 0x10);
 		}
 		else*/
 		//{
-			gifUnit.TransferGSPacketData(GIF_TRANS_XGKICK, &vuRegs[1].Mem[VU1.xgkickaddr], transfersize * 0x10, true);
+			gifUnit.TransferGSPacketData(GIF_TRANS_XGKICK, &vuRegs[1].Mem[VU1.xgkickaddr], transfersize * 0x10);
 		//}
 
 		if ((VU0.VI[REG_VPU_STAT].UL & 0x100) && flush)
@@ -2122,6 +2139,8 @@ static __ri void _vuXGKICK(VURegs* VU)
 	u32 addr = (VU->VI[_Is_].US[0] & 0x3ff) * 16;
 	u32 diff = 0x4000 - addr;
 
+	if (VU == &VU1 && PinePacket::Active()) [[unlikely]]
+		PinePacket::Kick((VU->VI[REG_TPC].UL - 8) & 0x3ff8, addr);
 	VU->xgkickenable = true;
 	VU->xgkickaddr = addr;
 	VU->xgkickdiff = diff;
@@ -2471,7 +2490,7 @@ VUREGS_FDFSFTz(MINIz, 0);
 VUREGS_FDFSFTw(MINIw, 0);
 
 // Which source lane feeds each dest lane, following _vuOpRotate. Lane w reads
-// no Ft lane at all.
+// I rather than an Ft lane.
 static __ri u8 _vuOpFsRead(u8 xyzw) { return ((xyzw & 0xC) >> 1) | ((xyzw & 0x2) << 2) | (xyzw & 0x1); }
 static __ri u8 _vuOpFtRead(u8 xyzw) { return ((xyzw & 0x8) >> 2) | ((xyzw & 0x6) << 1); }
 
@@ -2485,7 +2504,7 @@ static __ri void _vuRegsOPMULA(const VURegs* VU, _VURegsNum* VUregsn)
 	VUregsn->VFread1 = _Ft_;
 	VUregsn->VFr1xyzw= _vuOpFtRead(_XYZW);
 	VUregsn->VIwrite = 1<<REG_ACC_FLAG;
-	VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|GET_VF0_FLAG(_Ft_)|(1<<REG_ACC_FLAG);
+	VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|GET_VF0_FLAG(_Ft_)|(1<<REG_ACC_FLAG)|(_W ? (1<<REG_I) : 0);
 }
 
 static __ri void _vuRegsOPMSUB(const VURegs* VU, _VURegsNum* VUregsn)
@@ -2498,7 +2517,7 @@ static __ri void _vuRegsOPMSUB(const VURegs* VU, _VURegsNum* VUregsn)
 	VUregsn->VFread1 = _Ft_;
 	VUregsn->VFr1xyzw= _vuOpFtRead(_XYZW);
 	VUregsn->VIwrite = 0;
-	VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|GET_VF0_FLAG(_Ft_)|(1<<REG_ACC_FLAG);
+	VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|GET_VF0_FLAG(_Ft_)|(1<<REG_ACC_FLAG)|(_W ? (1<<REG_I) : 0);
 }
 
 static __ri void _vuRegsNOP(const VURegs* VU, _VURegsNum* VUregsn)
