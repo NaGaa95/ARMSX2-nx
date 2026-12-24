@@ -4,32 +4,18 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 
 namespace
 {
 struct Translation
 {
   const char* en;
-  const char* fr;
-  const char* de;
-  const char* es;
-  const char* it;
-  const char* pt;
-  const char* zhHans;
-  const char* zhHant;
+  const char* others[7];
 };
 
-constexpr std::array<LauncherLanguage, 9> s_languages{{
-    {"system", "System"}, {"en", "English"}, {"fr", "Français"},
-    {"de", "Deutsch"},   {"es", "Español"}, {"it", "Italiano"},
-    {"pt", "Português"}, {"zh-Hans", "简体中文"},
-    {"zh-Hant", "繁體中文"},
-}};
+// "system" and "en", then the languages in Translation's order
+constexpr std::array<std::string_view, 9> s_languages{"system", "en", "fr", "de", "es", "it", "pt", "zh-Hans", "zh-Hant"};
 
-// Only short, unambiguous launcher strings live here.  The detailed PS2 setting
-// explanations intentionally remain their authored English text until an exact
-// translation exists; a generic translated sentence is worse than useful help.
 constexpr Translation s_text[] = {
     {"System", "Système", "System", "Sistema", "Sistema", "Sistema","系统","系統"},
     {"Language", "Langue", "Sprache", "Idioma", "Lingua", "Idioma","语言","語言"},
@@ -135,10 +121,8 @@ constexpr Translation s_text[] = {
     {"Cheats", "Codes de triche", "Cheats", "Trucos", "Trucchi", "Batotas", "金手指", "金手指"},
     {"CPU emulation", "Émulation CPU", "CPU-Emulation", "Emulación de CPU", "Emulazione CPU", "Emulação da CPU", "CPU 模拟", "CPU 模擬"},
     {"Advanced CPU settings", "Paramètres CPU avancés", "Erweiterte CPU-Einstellungen", "Ajustes avanzados de CPU", "Impostazioni CPU avanzate", "Definições avançadas da CPU", "高级 CPU 设置", "進階 CPU 設定"},
-    {"Advanced", "Avancé", "Erweitert", "Avanzado", "Avanzate", "Avançado","高级","進階"},
     {"Manual game fixes", "Correctifs de jeu manuels", "Manuelle Spielkorrekturen", "Correcciones manuales del juego", "Correzioni manuali del gioco", "Correções manuais do jogo", "手动游戏修复", "手動遊戲修復"},
     {"Speed - Frame pacing", "Vitesse - Cadence d'images", "Geschwindigkeit - Bildtakt", "Velocidad - Ritmo de fotogramas", "Velocità - Cadenza dei fotogrammi", "Velocidade - Ritmo de fotogramas", "速度 - 帧节奏", "速度 - 幀節奏"},
-    {"Controller", "Manette", "Controller", "Mando", "Controller", "Comando","手柄","手把"},
     {"Game settings", "Paramètres du jeu", "Spieleinstellungen", "Ajustes del juego", "Impostazioni di gioco", "Definições do jogo","游戏设置","遊戲設定"},
     {"Global settings", "Paramètres globaux", "Globale Einstellungen", "Ajustes globales", "Impostazioni globali", "Definições globais","全局设置","全域設定"},
     {"Global setting", "Paramètre global", "Globale Einstellung", "Ajuste global", "Impostazione globale", "Definição global","全局设置","全域設定"},
@@ -150,7 +134,6 @@ constexpr Translation s_text[] = {
     {"Current: ", "Actuel : ", "Aktuell: ", "Actual: ", "Attuale: ", "Atual: ","当前： ","目前： "},
     {"On", "Activé", "Ein", "Activado", "Attivo", "Ligado","开","開"},
     {"CPU Boost", "Boost CPU", "CPU-Boost", "Aceleración de CPU", "Boost CPU", "Boost da CPU", "CPU 加速", "CPU 加速"},
-    {"Higher CPU clock, lower GPU clock", "Fréquence CPU plus élevée, fréquence GPU réduite", "Höherer CPU-Takt, niedrigerer GPU-Takt", "Mayor frecuencia de CPU, menor frecuencia de GPU", "Frequenza CPU più alta, frequenza GPU più bassa", "Frequência de CPU mais alta, frequência de GPU mais baixa", "提高 CPU 频率，降低 GPU 频率", "提高 CPU 頻率，降低 GPU 頻率"},
     {"Console clocks", "Fréquences de la console", "Konsolentakt", "Frecuencias de la consola", "Frequenze della console", "Frequências da consola", "主机频率", "主機頻率"},
     {"Allowed CPU cores", "Cœurs CPU autorisés", "Erlaubte CPU-Kerne", "Núcleos de CPU permitidos", "Core CPU consentiti", "Núcleos de CPU permitidos","可用 CPU 核心","可用 CPU 核心"},
     {"Keeps CPU boost active throughout the game. It raises the CPU clock and lowers the GPU clock. The quick menu can change it for the current session.", "Maintient le boost CPU actif pendant toute la partie. Il augmente la fréquence du CPU et réduit celle du GPU. Le menu rapide permet de le modifier pour la session en cours.", "Hält den CPU-Boost während des gesamten Spiels aktiv. Er erhöht den CPU-Takt und senkt den GPU-Takt. Im Schnellmenü lässt er sich für die laufende Sitzung ändern.", "Mantiene activa la aceleración de CPU durante toda la partida. Aumenta la frecuencia de CPU y reduce la de GPU. El menú rápido permite cambiarla para la sesión actual.", "Mantiene attivo il boost CPU per tutta la partita. Aumenta la frequenza della CPU e riduce quella della GPU. Il menu rapido consente di cambiarlo per la sessione corrente.", "Mantém o boost da CPU ativo durante todo o jogo. Aumenta a frequência da CPU e reduz a da GPU. O menu rápido permite alterá-lo para a sessão atual.", "在整个游戏期间保持 CPU 加速，提高 CPU 频率并降低 GPU 频率。可在快捷菜单中为当前游戏调整。", "在整個遊戲期間保持 CPU 加速，提高 CPU 頻率並降低 GPU 頻率。可在快捷選單中為目前遊戲調整。"},
@@ -161,19 +144,14 @@ constexpr Translation s_text[] = {
     {"None", "Aucun", "Keine", "Ninguno", "Nessuno", "Nenhum","无","無"},
     {"Choose", "Choisir", "Auswählen", "Elegir", "Scegli", "Escolher","选择","選擇"},
     {"Change", "Modifier", "Ändern", "Cambiar", "Cambia", "Alterar","更改","變更"},
-    {"Toggle", "Basculer", "Umschalten", "Alternar", "Attiva/Disattiva", "Alternar","切换","切換"},
     {"Cancel", "Annuler", "Abbrechen", "Cancelar", "Annulla", "Cancelar","取消","取消"},
-    {"Increase", "Augmenter", "Erhöhen", "Aumentar", "Aumenta", "Aumentar","增加","增加"},
     {"Open", "Ouvrir", "Öffnen", "Abrir", "Apri", "Abrir","打开","開啟"},
     {"Back", "Retour", "Zurück", "Atrás", "Indietro", "Voltar","返回","返回"},
-    {"Close", "Fermer", "Schließen", "Cerrar", "Chiudi", "Fechar","关闭","關閉"},
     {"Continue", "Continuer", "Weiter", "Continuar", "Continua", "Continuar","继续","繼續"},
     {"Reset", "Réinitialiser", "Zurücksetzen", "Restablecer", "Ripristina", "Repor","重置","重設"},
     {"Setting reset to default", "Paramètre réinitialisé à sa valeur par défaut", "Einstellung auf Standardwert zurückgesetzt", "Ajuste restablecido al valor predeterminado", "Impostazione ripristinata al valore predefinito", "Definição reposta para o valor predefinido","设置已重置为默认值","設定已重設為預設值"},
     {"Info", "Infos", "Info", "Info", "Info", "Info","信息","資訊"},
     {"Launch", "Lancer", "Starten", "Iniciar", "Avvia", "Iniciar","启动","啟動"},
-    {"Game Menu", "Menu du jeu", "Spielmenü", "Menú del juego", "Menu gioco", "Menu do jogo","游戏菜单","遊戲選單"},
-    {"Page", "Page", "Seite", "Página", "Pagina", "Página","页","頁"},
     {"Quit", "Quitter", "Beenden", "Salir", "Esci", "Sair","退出","退出"},
     {"All games", "Tous les jeux", "Alle Spiele", "Todos los juegos", "Tutti i giochi", "Todos os jogos","全部游戏","全部遊戲"},
     {"Recent", "Récents", "Zuletzt gespielt", "Recientes", "Recenti", "Recentes", "最近游玩", "最近遊玩"},
@@ -210,7 +188,6 @@ constexpr Translation s_text[] = {
     {"Local image", "Image locale", "Lokales Bild", "Imagen local", "Immagine locale", "Imagem local","本地图片","本機圖片"},
     {"Choose a game cover, then select optional background artwork for the Classic theme.", "Choisissez une jaquette, puis une illustration de fond facultative pour le thème Classic.", "Wähle ein Spielcover und anschließend optional ein Hintergrundbild für das Classic-Design.", "Elige una carátula y después, si quieres, una imagen de fondo para el tema Classic.", "Scegli una copertina, poi uno sfondo facoltativo per il tema Classic.", "Escolha uma capa e depois, se quiser, uma imagem de fundo para o tema Classic.", "选择游戏封面后，可为 Classic 主题选择背景图片。", "選擇遊戲封面後，可為 Classic 主題選擇背景圖片。"},
     {"Choose a PNG, JPEG, WebP or BMP image from the SD card. It is validated and saved safely as PNG.", "Choisissez une image PNG, JPEG, WebP ou BMP sur la carte SD. Elle est vérifiée et enregistrée en toute sécurité au format PNG.", "Wähle ein PNG-, JPEG-, WebP- oder BMP-Bild von der SD-Karte. Es wird geprüft und sicher als PNG gespeichert.", "Elige una imagen PNG, JPEG, WebP o BMP de la tarjeta SD. Se valida y guarda de forma segura como PNG.", "Scegli un'immagine PNG, JPEG, WebP o BMP dalla scheda SD. Verrà verificata e salvata in modo sicuro come PNG.", "Escolha uma imagem PNG, JPEG, WebP ou BMP do cartão SD. É validada e guardada em segurança como PNG.", "从 SD 卡中选择 PNG、JPEG、WebP 或 BMP 图片。图片会经过验证并安全保存为 PNG。", "從 SD 卡中選擇 PNG、JPEG、WebP 或 BMP 圖片。圖片會經過驗證並安全儲存為 PNG。"},
-    {"Remove custom cover", "Supprimer la jaquette personnalisée", "Benutzerdefiniertes Cover entfernen", "Quitar carátula personalizada", "Rimuovi copertina personalizzata", "Remover capa personalizada","移除自定义封面","移除自訂封面"},
     {"Select local cover", "Sélectionner une jaquette locale", "Lokales Cover auswählen", "Seleccionar carátula local", "Seleziona copertina locale", "Selecionar capa local","选择本地封面","選擇本機封面"},
     {"Cover imported", "Jaquette importée", "Cover importiert", "Carátula importada", "Copertina importata", "Capa importada","封面已导入","封面已匯入"},
     {"Custom cover removed", "Jaquette personnalisée supprimée", "Benutzerdefiniertes Cover entfernt", "Carátula personalizada eliminada", "Copertina personalizzata rimossa", "Capa personalizada removida","自定义封面已移除","自訂封面已移除"},
@@ -230,7 +207,6 @@ constexpr Translation s_text[] = {
     {"UI animations", "Animations de l'interface", "UI-Animationen", "Animaciones de la interfaz", "Animazioni dell'interfaccia", "Animações da interface","界面动画","介面動畫"},
     {"Sound effects", "Effets sonores", "Soundeffekte", "Efectos de sonido", "Effetti sonori", "Efeitos sonoros","音效","音效"},
     {"Check updates at boot", "Vérifier au démarrage", "Beim Start nach Updates suchen", "Buscar actualizaciones al iniciar", "Controlla aggiornamenti all'avvio", "Procurar atualizações ao iniciar","启动时检查更新","啟動時檢查更新"},
-    {"Emulator", "Émulateur", "Emulator", "Emulador", "Emulatore", "Emulador","模拟器","模擬器"},
     {"Loading game library...", "Chargement de la bibliothèque...", "Spielebibliothek wird geladen...", "Cargando la biblioteca...", "Caricamento della libreria...", "A carregar a biblioteca...","正在加载游戏库...","正在載入遊戲庫..."},
     {"The first page will appear as soon as it is ready.", "La première page s'affichera dès qu'elle sera prête.", "Die erste Seite erscheint, sobald sie bereit ist.", "La primera página aparecerá en cuanto esté lista.", "La prima pagina apparirà non appena sarà pronta.", "A primeira página aparecerá assim que estiver pronta.","第一页准备好后会立即显示。","第一頁準備好後會立即顯示。"},
     {"No games found", "Aucun jeu trouvé", "Keine Spiele gefunden", "No se encontraron juegos", "Nessun gioco trovato", "Nenhum jogo encontrado","未找到游戏","找不到遊戲"},
@@ -243,7 +219,6 @@ constexpr Translation s_text[] = {
     {"Return to the HOME Menu?", "Retourner au menu HOME ?", "Zum HOME-Menü zurückkehren?", "¿Volver al menú HOME?", "Tornare al menu HOME?", "Voltar ao Menu HOME?","返回 主页 菜单？","返回 主頁 選單？"},
     {"Closing ARMSX2-nx...", "Fermeture de ARMSX2-nx...", "ARMSX2-nx wird beendet...", "Cerrando ARMSX2-nx...", "Chiusura di ARMSX2-nx...", "A fechar o ARMSX2-nx...","正在关闭 ARMSX2-nx...","正在關閉 ARMSX2-nx..."},
     {"Finishing background operations safely.", "Finalisation sécurisée des opérations en arrière-plan.", "Hintergrundvorgänge werden sicher abgeschlossen.", "Finalizando de forma segura las operaciones en segundo plano.", "Completamento sicuro delle operazioni in background.", "A concluir as operações em segundo plano com segurança.","正在安全完成后台操作。","正在安全完成背景操作。"},
-    {"Applet mode installer", "Installation en mode applet", "Applet-Modus-Installer", "Instalador del modo applet", "Installazione in modalità applet", "Instalador do modo applet","小程序模式安装器","小程式模式安裝程式"},
     {"ARMSX2-nx is running in applet mode.", "ARMSX2-nx fonctionne en mode applet.", "ARMSX2-nx läuft im Applet-Modus.", "ARMSX2-nx se está ejecutando en modo applet.", "ARMSX2-nx è in esecuzione in modalità applet.", "O ARMSX2-nx está em execução no modo applet.","ARMSX2-nx 正在以小程序模式运行。","ARMSX2-nx 正在以小程式模式執行。"},
     {"Applet mode has limited memory and is not suitable for emulation.", "Le mode applet dispose de peu de mémoire et ne convient pas à l'émulation.", "Der Applet-Modus hat wenig Speicher und eignet sich nicht zur Emulation.", "El modo applet tiene memoria limitada y no es adecuado para emular.", "La modalità applet ha memoria limitata e non è adatta all'emulazione.", "O modo applet tem memória limitada e não é adequado para emulação.","小程序模式内存有限，不适合运行模拟器。","小程式模式記憶體有限，不適合運行模擬器。"},
     {"Install ARMSX2-nx to HOME Menu", "Installer ARMSX2-nx dans le menu HOME", "ARMSX2-nx im HOME-Menü installieren", "Instalar ARMSX2-nx en el menú HOME", "Installa ARMSX2-nx nel menu HOME", "Instalar o ARMSX2-nx no Menu HOME","将 ARMSX2-nx 安装到 主页 菜单","將 ARMSX2-nx 安裝到 主頁 選單"},
@@ -352,14 +327,10 @@ constexpr Translation s_text[] = {
     {"SMB connection failed","Échec de la connexion SMB","SMB-Verbindung fehlgeschlagen","Falló la conexión SMB","Connessione SMB non riuscita","Falha na ligação SMB","SMB 连接失败","SMB 連線失敗"},
     {"The device may be disconnected.","Le périphérique est peut-être déconnecté.","Das Gerät wurde möglicherweise getrennt.","Es posible que el dispositivo esté desconectado.","Il dispositivo potrebbe essere scollegato.","O dispositivo pode estar desligado.","设备可能已断开。","裝置可能已中斷連線。"},
     {"The existing file will be replaced.","Le fichier existant sera remplacé.","Die vorhandene Datei wird ersetzt.","Se sustituirá el archivo existente.","Il file esistente verrà sostituito.","O ficheiro existente será substituído.","已有文件将被替换。","既有檔案將被取代。"},
-    {"The file transfer could not be completed.","Le transfert du fichier n'a pas pu être terminé.","Die Dateiübertragung konnte nicht abgeschlossen werden.","No se pudo completar la transferencia del archivo.","Impossibile completare il trasferimento del file.","Não foi possível concluir a transferência do ficheiro.","文件传输未能完成。","檔案傳輸未能完成。"},
     {"The installed launcher was left unchanged.","Le lanceur installé n'a pas été modifié.","Der installierte Launcher wurde nicht verändert.","El lanzador instalado no se ha modificado.","Il launcher installato non è stato modificato.","O launcher instalado não foi alterado.","已安装的启动器未更改。","已安裝的啟動器未變更。"},
     {"This permanently deletes the game file from","Cette action supprime définitivement le fichier du jeu de","Dadurch wird die Spieldatei dauerhaft gelöscht von","Esto elimina permanentemente el archivo del juego de","Elimina definitivamente il file del gioco da","Isto elimina permanentemente o ficheiro do jogo de","这将永久删除游戏文件，来自","這將永久刪除遊戲檔案，來自"},
     {"Transfer failed","Échec du transfert","Übertragung fehlgeschlagen","Falló la transferencia","Trasferimento non riuscito","Falha na transferência","传输失败","傳輸失敗"},
     {"Update recovery failed","Échec de la récupération de la mise à jour","Update-Wiederherstellung fehlgeschlagen","Falló la recuperación de la actualización","Ripristino dell'aggiornamento non riuscito","Falha na recuperação da atualização","更新恢复失败","更新復原失敗"},
-    {"General", "Général", "Allgemein", "General", "Generale", "Geral","常规","一般"},
-    {"Emulator", "Émulateur", "Emulator", "Emulador", "Emulatore", "Emulador","模拟器","模擬器"},
-    {"Manage game", "Gestion du jeu", "Spiel verwalten", "Gestionar juego", "Gestisci gioco", "Gerir jogo","管理游戏","管理遊戲"},
     {"Game menu", "Menu du jeu", "Spielmenü", "Menú del juego", "Menu gioco", "Menu do jogo","游戏菜单","遊戲選單"},
     {"Preview unavailable", "Aperçu indisponible", "Vorschau nicht verfügbar", "Vista previa no disponible", "Anteprima non disponibile", "Pré-visualização indisponível","预览不可用","無法預覽"},
     {"Use artwork", "Utiliser l'illustration", "Bild verwenden", "Usar ilustración", "Usa immagine", "Usar imagem","使用封面","使用封面"},
@@ -377,7 +348,6 @@ constexpr Translation s_text[] = {
     {"Sign in", "Se connecter", "Anmelden", "Iniciar sesión", "Accedi", "Iniciar sessão","登录","登入"},
     {"Sign out", "Se déconnecter", "Abmelden", "Cerrar sesión", "Esci", "Terminar sessão","退出登录","登出"},
     {"Select game folder", "Sélectionner un dossier de jeux", "Spieleordner auswählen", "Seleccionar carpeta de juegos", "Seleziona cartella giochi", "Selecionar pasta de jogos","选择游戏文件夹","選擇遊戲資料夾"},
-    {"All folders are scanned by ARMSX2-nx", "Tous les dossiers sont analysés par ARMSX2-nx", "Alle Ordner werden von ARMSX2-nx durchsucht", "ARMSX2-nx analiza todas las carpetas", "Tutte le cartelle vengono analizzate da ARMSX2-nx", "Todas as pastas são analisadas pelo ARMSX2-nx","ARMSX2-nx 会扫描所有文件夹","ARMSX2-nx 會掃描所有資料夾"},
     {"File transfer", "Transfert de fichiers", "Dateiübertragung", "Transferencia de archivos", "Trasferimento file", "Transferência de ficheiros","文件传输","檔案傳輸"},
     {"Logging", "Journalisation", "Protokollierung", "Registro", "Registro", "Registo", "日志", "日誌"},
     {"Controllers", "Manettes", "Controller", "Mandos", "Controller", "Comandos", "手柄", "手把"},
@@ -415,8 +385,6 @@ constexpr Translation s_text[] = {
     {"Required component", "Composant requis", "Erforderliche Komponente", "Componente requerido", "Componente richiesto", "Componente necessário", "必需组件", "必要元件"},
     {"Frame generation quality", "Qualité de génération d'images", "Qualität der Frame-Generierung", "Calidad de generación de fotogramas", "Qualità della generazione fotogrammi", "Qualidade da geração de fotogramas", "帧生成质量", "幀生成品質"},
     {"Frame generation performance", "Performances de génération d'images", "Leistung der Frame-Generierung", "Rendimiento de generación de fotogramas", "Prestazioni della generazione fotogrammi", "Desempenho da geração de fotogramas", "帧生成性能", "幀生成效能"},
-    {"LSFG 2x enabled", "LSFG 2x activé", "LSFG 2x aktiviert", "LSFG 2x activado", "LSFG 2x attivo", "LSFG 2x ativado", "LSFG 2x 已启用", "LSFG 2x 已啟用"},
-    {"Lossless.dll missing", "Lossless.dll manquant", "Lossless.dll fehlt", "Falta Lossless.dll", "Lossless.dll mancante", "Lossless.dll em falta", "缺少 Lossless.dll", "缺少 Lossless.dll"},
     {"LSFG is not ready", "LSFG n'est pas prêt", "LSFG ist nicht bereit", "LSFG no está listo", "LSFG non è pronto", "O LSFG não está pronto", "LSFG 未就绪", "LSFG 未就緒"},
     {"Lossless.dll was not found.", "Lossless.dll est introuvable.", "Lossless.dll wurde nicht gefunden.", "No se encontró Lossless.dll.", "Lossless.dll non trovato.", "Lossless.dll não foi encontrado.", "未找到 Lossless.dll。", "未找到 Lossless.dll。"},
     {"Copy it to:", "Copiez-le dans :", "Kopieren Sie sie nach:", "Cópialo en:", "Copialo in:", "Copie-o para:", "请将其复制到：", "請將其複製到："},
@@ -426,11 +394,223 @@ constexpr Translation s_text[] = {
     {"Renderer", "Moteur de rendu", "Renderer", "Renderizador", "Renderer", "Renderizador", "渲染器", "渲染器"},
     {"Hardcore mode", "Mode hardcore", "Hardcore-Modus", "Modo hardcore", "Modalità hardcore", "Modo hardcore", "硬核模式", "硬核模式"},
     {"SD card", "Carte SD", "SD-Karte", "Tarjeta SD", "Scheda SD", "Cartão SD", "SD 卡", "SD 卡"},
-    {"games / files / covers", "jeux / fichiers / jaquettes", "Spiele / Dateien / Cover", "juegos / archivos / portadas", "giochi / file / copertine", "jogos / ficheiros / capas", "游戏 / 文件 / 封面", "遊戲 / 檔案 / 封面"},
     {"Preparing the emulator", "Préparation de l'émulateur", "Emulator wird vorbereitet", "Preparando el emulador", "Preparazione dell'emulatore", "A preparar o emulador", "正在准备模拟器", "正在準備模擬器"},
-    {"Drako3D core", "Cœur Drako3D", "Drako3D-Kern", "Núcleo Drako3D", "Core Drako3D", "Núcleo Drako3D", "Drako3D 核心", "Drako3D 核心"},
     {"Vulkan core", "Cœur Vulkan", "Vulkan-Kern", "Núcleo Vulkan", "Core Vulkan", "Núcleo Vulkan", "Vulkan 核心", "Vulkan 核心"},
     {"OpenGL core", "Cœur OpenGL", "OpenGL-Kern", "Núcleo OpenGL", "Core OpenGL", "Núcleo OpenGL", "OpenGL 核心", "OpenGL 核心"},
+    {"Controller mapping", "Mappage de la manette", "Controller-Zuordnung", "Asignación del mando", "Mappatura controller", "Mapeamento do comando", "手柄映射", "手把對應"},
+    {"Audio backend", "Moteur audio", "Audio-Backend", "Motor de audio", "Backend audio", "Motor de áudio", "音频后端", "音訊後端"},
+    {"Uses LSFG's lighter performance-oriented processing path. Disable it only when you prefer image quality and have enough GPU headroom.", "Utilise le traitement LSFG allégé, orienté performances. Désactivez-le uniquement si vous privilégiez la qualité d'image et disposez d'une marge GPU suffisante.", "Nutzt LSFGs leichteren, leistungsorientierten Verarbeitungspfad. Nur deaktivieren, wenn Bildqualität wichtiger ist und genügend GPU-Reserve besteht.", "Usa la ruta de procesamiento ligera de LSFG orientada al rendimiento. Desactívala solo si prefieres calidad de imagen y tienes suficiente margen de GPU.", "Usa il percorso di elaborazione LSFG più leggero e orientato alle prestazioni. Disattivalo solo se preferisci la qualità e hai sufficiente margine GPU.", "Usa o processamento LSFG mais leve e orientado ao desempenho. Desative apenas se preferir qualidade de imagem e tiver margem suficiente na GPU.", "使用 LSFG 更轻量、以性能为导向的处理路径。仅在优先图像质量且有足够 GPU 余量时禁用。", "使用 LSFG 更輕量、以效能為導向的處理路徑。僅在優先影像品質且有足夠 GPU 餘量時停用。"},
+    {"MAKO Scaler sharpness", "Netteté MAKO Scaler", "MAKO-Scaler-Schärfe", "Nitidez de MAKO Scaler", "Nitidezza MAKO Scaler", "Nitidez MAKO Scaler", "MAKO 缩放器锐度", "MAKO 縮放器銳度"},
+    {"Audio latency", "Latence audio", "Audio-Latenz", "Latencia de audio", "Latenza audio", "Latência de áudio", "音频延迟", "音訊延遲"},
+    {"Settings group", "Groupe de paramètres", "Einstellungsgruppe", "Grupo de ajustes", "Gruppo di impostazioni", "Grupo de definições", "设置组", "設定群組"},
+    {"Preparing transfer...", "Préparation du transfert...", "Übertragung wird vorbereitet...", "Preparando la transferencia...", "Preparazione del trasferimento...", "A preparar a transferência...", "正在准备传输...", "正在準備傳輸..."},
+    {"Paste failed", "Échec du collage", "Einfügen fehlgeschlagen", "No se pudo pegar", "Impossibile incollare", "Falha ao colar", "粘贴失败", "貼上失敗"},
+    {"The copied item is no longer available.", "L'élément copié n'est plus disponible.", "Das kopierte Element ist nicht mehr da.", "El elemento copiado ya no está disponible.", "L'elemento copiato non è più disponibile.", "O item copiado já não está disponível.", "复制的项目已不可用。", "複製的項目已無法使用。"},
+    {"The destination cannot be inside the source.", "La destination ne peut pas être dans la source.", "Das Ziel kann nicht in der Quelle liegen.", "El destino no puede estar dentro del origen.", "La destinazione non può trovarsi nell'origine.", "O destino não pode estar dentro da origem.", "目标不能位于源内。", "目的地不能位於來源內。"},
+    {"The destination is not a regular file.", "La destination n'est pas un fichier ordinaire.", "Das Ziel ist keine normale Datei.", "El destino no es un archivo normal.", "La destinazione non è un file normale.", "O destino não é um ficheiro normal.", "目标不是普通文件。", "目的地不是一般檔案。"},
+    {"Move complete", "Déplacement terminé", "Verschieben abgeschlossen", "Movimiento terminado", "Spostamento completato", "Movimento concluído", "移动完成", "移動完成"},
+    {"Transfer cancelled", "Transfert annulé", "Übertragung abgebrochen", "Transferencia cancelada", "Trasferimento annullato", "Transferência cancelada", "传输已取消", "傳輸已取消"},
+    {"Move incomplete", "Déplacement incomplet", "Verschieben unvollständig", "Movimiento incompleto", "Spostamento incompleto", "Movimento incompleto", "移动未完成", "移動未完成"},
+    {"The copy completed, but the original could not be removed completely.", "La copie est terminée, mais l'original n'a pas pu être entièrement supprimé.", "Die Kopie ist fertig, aber das Original konnte nicht ganz entfernt werden.", "La copia terminó, pero no se pudo eliminar el original por completo.", "La copia è completa, ma l'originale non è stato rimosso del tutto.", "A cópia terminou, mas o original não foi removido por completo.", "复制已完成，但无法完全删除原文件。", "複製已完成，但無法完全刪除原始檔案。"},
+    {"Review both locations before trying again.", "Vérifiez les deux emplacements avant de réessayer.", "Prüfe beide Orte, bevor du es noch einmal versuchst.", "Revisa ambos lugares antes de volver a intentarlo.", "Controlla entrambe le posizioni prima di riprovare.", "Verifique os dois locais antes de tentar de novo.", "重试前请检查这两个位置。", "重試前請檢查這兩個位置。"},
+    {"Transfer complete", "Transfert terminé", "Übertragung abgeschlossen", "Transferencia terminada", "Trasferimento completato", "Transferência concluída", "传输完成", "傳輸完成"},
+    {"Display name required", "Nom requis", "Name erforderlich", "Hace falta un nombre", "Serve un nome", "É preciso um nome", "需要显示名称", "需要顯示名稱"},
+    {"Enter a name used to identify this share in ARMSX2-nx.", "Saisissez un nom pour reconnaître ce partage dans ARMSX2-nx.", "Gib einen Namen ein, unter dem ARMSX2-nx diese Freigabe zeigt.", "Escribe un nombre para identificar este recurso en ARMSX2-nx.", "Inserisci un nome per riconoscere questa condivisione in ARMSX2-nx.", "Introduza um nome para identificar esta partilha em ARMSX2-nx.", "输入用于在 ARMSX2-nx 中识别此共享的名称。", "輸入用於在 ARMSX2-nx 中識別此共用的名稱。"},
+    {"Invalid SMB server", "Serveur SMB non valide", "Ungültiger SMB-Server", "Servidor SMB no válido", "Server SMB non valido", "Servidor SMB inválido", "SMB 服务器无效", "SMB 伺服器無效"},
+    {"Enter only a host name or IP address.", "Saisissez seulement un nom d'hôte ou une adresse IP.", "Gib nur einen Hostnamen oder eine IP-Adresse ein.", "Escribe solo un nombre de host o una dirección IP.", "Inserisci solo un nome host o un indirizzo IP.", "Introduza apenas um nome de anfitrião ou endereço IP.", "只输入主机名或 IP 地址。", "只輸入主機名稱或 IP 位址。"},
+    {"Example: 192.168.1.20", "Exemple : 192.168.1.20", "Beispiel: 192.168.1.20", "Ejemplo: 192.168.1.20", "Esempio: 192.168.1.20", "Exemplo: 192.168.1.20", "示例：192.168.1.20", "範例：192.168.1.20"},
+    {"Invalid SMB share", "Partage SMB non valide", "Ungültige SMB-Freigabe", "Recurso SMB no válido", "Condivisione SMB non valida", "Partilha SMB inválida", "SMB 共享无效", "SMB 共用無效"},
+    {"Enter a share name, optionally followed by folders.", "Saisissez un nom de partage, suivi si besoin de dossiers.", "Gib einen Freigabenamen ein, bei Bedarf gefolgt von Ordnern.", "Escribe el nombre del recurso y, si quieres, carpetas detrás.", "Inserisci il nome di una condivisione, seguito se serve da cartelle.", "Introduza o nome da partilha, seguido, se quiser, de pastas.", "输入共享名称，后面可附加文件夹。", "輸入共用名稱，後面可附加資料夾。"},
+    {"Do not include a drive letter or smb:// prefix.", "Sans lettre de lecteur ni préfixe smb://.", "Ohne Laufwerksbuchstaben und ohne smb://.", "Sin letra de unidad ni prefijo smb://.", "Senza lettera di unità né prefisso smb://.", "Sem letra de unidade nem prefixo smb://.", "不要包含盘符或 smb:// 前缀。", "不要包含磁碟機代號或 smb:// 前置詞。"},
+    {"SMB display name", "Nom affiché du partage SMB", "Anzeigename der SMB-Freigabe", "Nombre visible del recurso SMB", "Nome visualizzato della condivisione SMB", "Nome apresentado da partilha SMB", "SMB 显示名称", "SMB 顯示名稱"},
+    {"Friendly name shown in the ARMSX2-nx file browser.", "Nom affiché dans l'explorateur de fichiers de ARMSX2-nx.", "Name, der im Dateibrowser von ARMSX2-nx angezeigt wird.", "Nombre que se muestra en el explorador de archivos de ARMSX2-nx.", "Nome mostrato nel file manager di ARMSX2-nx.", "Nome mostrado no explorador de ficheiros de ARMSX2-nx.", "在 ARMSX2-nx 文件浏览器中显示的名称。", "在 ARMSX2-nx 檔案瀏覽器中顯示的名稱。"},
+    {"Example: Living room NAS", "Exemple : NAS du salon", "Beispiel: NAS im Wohnzimmer", "Ejemplo: NAS del salón", "Esempio: NAS del soggiorno", "Exemplo: NAS da sala", "示例：客厅 NAS", "範例：客廳 NAS"},
+    {"Server or IP address", "Serveur ou adresse IP", "Server oder IP-Adresse", "Servidor o dirección IP", "Server o indirizzo IP", "Servidor ou endereço IP", "服务器或 IP 地址", "伺服器或 IP 位址"},
+    {"Enter the network host only. Do not include smb:// or a folder.", "Saisissez seulement l'hôte réseau, sans smb:// ni dossier.", "Gib nur den Netzwerk-Host ein, ohne smb:// und ohne Ordner.", "Escribe solo el equipo de la red, sin smb:// ni carpetas.", "Inserisci solo l'host di rete, senza smb:// né cartelle.", "Introduza apenas o anfitrião da rede, sem smb:// nem pastas.", "只输入网络主机，不要包含 smb:// 或文件夹。", "只輸入網路主機，不要包含 smb:// 或資料夾。"},
+    {"Example: 192.168.1.20 or NAS.local", "Exemple : 192.168.1.20 ou NAS.local", "Beispiel: 192.168.1.20 oder NAS.local", "Ejemplo: 192.168.1.20 o NAS.local", "Esempio: 192.168.1.20 o NAS.local", "Exemplo: 192.168.1.20 ou NAS.local", "示例：192.168.1.20 或 NAS.local", "範例：192.168.1.20 或 NAS.local"},
+    {"Enter the share and an optional folder path inside it.", "Saisissez le partage et, si besoin, un dossier à l'intérieur.", "Gib die Freigabe und bei Bedarf einen Ordner darin ein.", "Escribe el recurso y, si quieres, una carpeta dentro de él.", "Inserisci la condivisione e, se serve, una cartella al suo interno.", "Introduza a partilha e, se quiser, uma pasta dentro dela.", "输入共享以及其中的文件夹路径（可选）。", "輸入共用以及其中的資料夾路徑（可選）。"},
+    {"Nested folders are supported.", "Les sous-dossiers sont acceptés.", "Unterordner sind möglich.", "Se admiten subcarpetas.", "Le sottocartelle sono supportate.", "São permitidas subpastas.", "支持多级文件夹。", "支援多層資料夾。"},
+    {"Account used by the SMB server. Leave blank for guest access.", "Compte du serveur SMB. Laissez vide pour un accès invité.", "Konto auf dem SMB-Server. Leer lassen für Gastzugriff.", "Cuenta del servidor SMB. Déjalo vacío para entrar como invitado.", "Account del server SMB. Lascia vuoto per l'accesso come ospite.", "Conta do servidor SMB. Deixe em branco para acesso de convidado.", "SMB 服务器的账户。留空则以访客身份访问。", "SMB 伺服器的帳號。留空則以訪客身分存取。"},
+    {"Leave blank for guest", "Vide pour invité", "Leer für Gast", "Vacío para invitado", "Vuoto per ospite", "Vazio para convidado", "访客请留空", "訪客請留空"},
+    {"Password for the SMB account. It is stored in launcher.ini.", "Mot de passe du compte SMB. Il est enregistré dans launcher.ini.", "Passwort des SMB-Kontos. Es wird in launcher.ini gespeichert.", "Contraseña de la cuenta SMB. Se guarda en launcher.ini.", "Password dell'account SMB. Viene salvata in launcher.ini.", "Palavra-passe da conta SMB. Fica guardada em launcher.ini.", "SMB 帐户的密码。保存在 launcher.ini 中。", "SMB 帳戶的密碼。儲存在 launcher.ini 中。"},
+    {"Leave blank when no password is required", "Vide si aucun mot de passe n'est requis", "Leer lassen, wenn kein Passwort nötig ist", "Vacío si no hace falta contraseña", "Vuoto se non serve una password", "Em branco se não for precisa palavra-passe", "无需密码时请留空", "不需密碼時請留空"},
+    {"Usually optional on a home network.", "En général facultatif sur un réseau domestique.", "In einem Heimnetz meist nicht nötig.", "Normalmente opcional en una red doméstica.", "Di solito facoltativo in una rete domestica.", "Normalmente opcional numa rede doméstica.", "家庭网络通常无需填写。", "家用網路通常無需填寫。"},
+    {"Example: WORKGROUP, or leave blank", "Exemple : WORKGROUP, ou laissez vide", "Beispiel: WORKGROUP, oder leer lassen", "Ejemplo: WORKGROUP, o déjalo vacío", "Esempio: WORKGROUP, oppure lascia vuoto", "Exemplo: WORKGROUP, ou deixa em branco", "示例：WORKGROUP，或留空", "範例：WORKGROUP，或留空"},
+    {"Maximum of 8 SMB shares", "8 partages SMB au maximum", "Höchstens 8 SMB-Freigaben", "Máximo de 8 recursos SMB", "Massimo 8 condivisioni SMB", "Máximo de 8 partilhas SMB", "最多 8 个 SMB 共享", "最多 8 個 SMB 共用"},
+    {"Maximum of 24 pinned folders", "24 dossiers épinglés au maximum", "Höchstens 24 angeheftete Ordner", "Máximo de 24 carpetas fijadas", "Massimo 24 cartelle fissate", "Máximo de 24 pastas afixadas", "最多固定 24 个文件夹", "最多釘選 24 個資料夾"},
+    {"Copied to clipboard", "Copié", "Kopiert", "Copiado", "Copiato", "Copiado", "已复制", "已複製"},
+    {"Move queued", "Déplacement en file d'attente", "Verschieben eingereiht", "Movimiento en cola", "Spostamento in coda", "Movimentação em fila", "移动已排队", "移動已排入佇列"},
+    {"Invalid name", "Nom non valide", "Ungültiger Name", "Nombre no válido", "Nome non valido", "Nome inválido", "名称无效", "名稱無效"},
+    {"Names cannot contain /, \\, :, or control characters.", "Un nom ne peut pas contenir /, \\, : ni de caractères de contrôle.", "Namen dürfen weder /, \\, : noch Steuerzeichen enthalten.", "Los nombres no pueden contener /, \\, : ni caracteres de control.", "I nomi non possono contenere /, \\, : o caratteri di controllo.", "Os nomes não podem conter /, \\, : nem caracteres de controlo.", "名称不能包含 /、\\、: 或控制字符。", "名稱不能包含 /、\\、: 或控制字元。"},
+    {"An item with that name already exists.", "Un élément de ce nom existe déjà.", "Ein Element mit diesem Namen gibt es schon.", "Ya existe un elemento con ese nombre.", "Esiste già un elemento con questo nome.", "Já existe um item com esse nome.", "已存在同名项目。", "已有同名項目。"},
+    {"Renamed", "Renommé", "Umbenannt", "Nombre cambiado", "Rinominato", "Nome alterado", "已重命名", "已重新命名"},
+    {"Select folder", "Choisir un dossier", "Ordner auswählen", "Seleccionar carpeta", "Seleziona cartella", "Selecionar pasta", "选择文件夹", "選擇資料夾"},
+    {"Checking...", "Recherche...", "Wird gesucht...", "Buscando...", "Ricerca...", "A procurar...", "正在检查...", "正在檢查..."},
+    {"Up to date", "À jour", "Aktuell", "Actualizado", "Aggiornato", "Atualizado", "已是最新", "已是最新"},
+    {"Downloading", "Téléchargement", "Wird heruntergeladen", "Descargando", "Download in corso", "A transferir", "正在下载", "正在下載"},
+    {"Installing...", "Installation...", "Wird installiert...", "Instalando...", "Installazione...", "A instalar...", "正在安装...", "正在安裝..."},
+    {"Ready to exit", "Prêt à quitter", "Bereit zum Beenden", "Listo para salir", "Pronto a uscire", "Pronto para sair", "可以退出", "可以結束"},
+    {"Cancelled", "Annulé", "Abgebrochen", "Cancelado", "Annullato", "Cancelado", "已取消", "已取消"},
+    {"Check failed", "Échec de la recherche", "Suche fehlgeschlagen", "Falló la búsqueda", "Controllo non riuscito", "Falha na procura", "检查失败", "檢查失敗"},
+    {"Maximum of 16 game folders", "16 dossiers de jeux au maximum", "Höchstens 16 Spieleordner", "Máximo de 16 carpetas de juegos", "Massimo 16 cartelle di giochi", "Máximo de 16 pastas de jogos", "最多 16 个游戏文件夹", "最多 16 個遊戲資料夾"},
+    {"Folder already added", "Dossier déjà ajouté", "Ordner schon hinzugefügt", "La carpeta ya está añadida", "Cartella già aggiunta", "Pasta já adicionada", "文件夹已添加", "資料夾已新增"},
+    {"SD / USB / SMB", "SD / USB / SMB", "SD / USB / SMB", "SD / USB / SMB", "SD / USB / SMB", "SD / USB / SMB", "SD / USB / SMB", "SD / USB / SMB"},
+    {"Library artwork", "Illustrations de la bibliothèque", "Bibliotheksbilder", "Imágenes de la biblioteca", "Immagini della libreria", "Imagens da biblioteca", "游戏库图片", "遊戲庫圖片"},
+    {"The network service is unavailable.", "Le service réseau est indisponible.", "Der Netzwerkdienst ist nicht verfügbar.", "El servicio de red no está disponible.", "Il servizio di rete non è disponibile.", "O serviço de rede não está disponível.", "网络服务不可用。", "網路服務無法使用。"},
+    {"Check the Switch internet connection and try again.", "Vérifiez la connexion Internet de la Switch, puis réessayez.", "Internetverbindung der Switch prüfen und erneut versuchen.", "Comprueba la conexión a Internet de la Switch e inténtalo de nuevo.", "Controlla la connessione Internet della Switch e riprova.", "Verifique a ligação à Internet da Switch e tente novamente.", "请检查 Switch 的网络连接后重试。", "請檢查 Switch 的網路連線後再試一次。"},
+    {"RetroAchievements username", "Nom d'utilisateur RetroAchievements", "RetroAchievements-Benutzername", "Usuario de RetroAchievements", "Nome utente RetroAchievements", "Nome de utilizador do RetroAchievements", "Retro成就 用户名", "Retro成就 使用者名稱"},
+    {"Sign in to enable achievements.", "Connectez-vous pour activer les succès.", "Melde dich an, um Erfolge zu aktivieren.", "Inicia sesión para activar los logros.", "Accedi per attivare gli obiettivi.", "Inicie sessão para ativar as conquistas.", "登录以启用成就。", "登入以啟用成就。"},
+    {"Enter a valid username.", "Saisissez un nom d'utilisateur valide.", "Gib einen gültigen Benutzernamen ein.", "Escribe un nombre de usuario válido.", "Inserisci un nome utente valido.", "Introduza um nome de utilizador válido.", "请输入有效的用户名。", "請輸入有效的使用者名稱。"},
+    {"RetroAchievements password", "Mot de passe RetroAchievements", "RetroAchievements-Passwort", "Contraseña de RetroAchievements", "Password RetroAchievements", "Palavra-passe do RetroAchievements", "Retro成就 密码", "Retro成就 密碼"},
+    {"Signing in to RetroAchievements...", "Connexion à RetroAchievements...", "Anmeldung bei RetroAchievements...", "Iniciando sesión en RetroAchievements...", "Accesso a RetroAchievements...", "A iniciar sessão no RetroAchievements...", "正在登录 Retro成就...", "正在登入 Retro成就..."},
+    {"The account could not be signed in.", "La connexion au compte a échoué.", "Die Anmeldung ist fehlgeschlagen.", "No se pudo iniciar sesión en la cuenta.", "Impossibile accedere all'account.", "Não foi possível iniciar sessão na conta.", "无法登录该账户。", "無法登入該帳號。"},
+    {"The server returned an invalid account token.", "Le serveur a renvoyé un jeton de compte invalide.", "Der Server hat ein ungültiges Konto-Token geliefert.", "El servidor devolvió un token de cuenta no válido.", "Il server ha restituito un token non valido.", "O servidor devolveu um token de conta inválido.", "服务器返回了无效的账户令牌。", "伺服器傳回了無效的帳號權杖。"},
+    {"Signed in, but launcher.ini could not be saved.", "Connecté, mais launcher.ini n'a pas pu être enregistré.", "Angemeldet, aber launcher.ini konnte nicht gespeichert werden.", "Sesión iniciada, pero no se pudo guardar launcher.ini.", "Accesso riuscito, ma launcher.ini non è stato salvato.", "Sessão iniciada, mas não foi possível guardar launcher.ini.", "已登录，但无法保存 launcher.ini。", "已登入，但無法儲存 launcher.ini。"},
+    {"Per-game overrides", "Réglages propres au jeu", "Einstellungen für dieses Spiel", "Ajustes propios del juego", "Impostazioni del gioco", "Definições próprias do jogo", "游戏单独设置", "遊戲個別設定"},
+    {"Game and file management", "Gestion des jeux et des fichiers", "Spiele- und Dateiverwaltung", "Gestión de juegos y archivos", "Gestione di giochi e file", "Gestão de jogos e ficheiros", "游戏和文件管理", "遊戲和檔案管理"},
+    {"Online achievements", "Succès en ligne", "Online-Erfolge", "Logros en línea", "Obiettivi online", "Conquistas online", "在线成就", "線上成就"},
+    {"Installed:", "Installé :", "Installiert:", "Instalada:", "Installata:", "Instalada:", "已安装：", "已安裝："},
+    {"Ready to check for updates", "Prêt à chercher des mises à jour", "Bereit zur Suche nach Updates", "Listo para buscar actualizaciones", "Pronto a cercare aggiornamenti", "Pronto para procurar atualizações", "可以检查更新", "可以檢查更新"},
+    {"Checking GitHub for the latest release...", "Recherche de la dernière version sur GitHub...", "GitHub wird nach der neuesten Version gefragt...", "Buscando la última versión en GitHub...", "Ricerca dell'ultima versione su GitHub...", "A procurar a versão mais recente no GitHub...", "正在 GitHub 上检查最新版本...", "正在 GitHub 上檢查最新版本..."},
+    {"Version", "Version", "Version", "Versión", "Versione", "Versão", "版本", "版本"},
+    {"The connection dropped. Trying again...", "La connexion a été coupée. Nouvel essai...", "Die Verbindung ist abgebrochen. Neuer Versuch...", "Se perdió la conexión. Intentándolo de nuevo...", "La connessione è caduta. Nuovo tentativo...", "A ligação caiu. A tentar de novo...", "连接已断开，正在重试...", "連線已中斷，正在重試..."},
+    {"The update is installed. Start ARMSX2-nx again.", "La mise à jour est installée. Relancez ARMSX2-nx.", "Das Update ist installiert. Starte ARMSX2-nx neu.", "La actualización está instalada. Vuelve a iniciar ARMSX2-nx.", "L'aggiornamento è installato. Riavvia ARMSX2-nx.", "A atualização está instalada. Inicie ARMSX2-nx de novo.", "更新已安装。请重新启动 ARMSX2-nx。", "更新已安裝。請重新啟動 ARMSX2-nx。"},
+    {"Update cancelled", "Mise à jour annulée", "Update abgebrochen", "Actualización cancelada", "Aggiornamento annullato", "Atualização cancelada", "更新已取消", "更新已取消"},
+    {"Update failed", "Échec de la mise à jour", "Update fehlgeschlagen", "Falló la actualización", "Aggiornamento non riuscito", "Falha na atualização", "更新失败", "更新失敗"},
+    {"Update check unavailable", "Recherche de mises à jour indisponible", "Suche nach Updates nicht möglich", "No se pueden buscar actualizaciones", "Controllo degli aggiornamenti non disponibile", "Procura de atualizações indisponível", "无法检查更新", "無法檢查更新"},
+    {"The launcher could not initialize its network connection.", "Le lanceur n'a pas pu ouvrir sa connexion réseau.", "Der Launcher konnte seine Netzwerkverbindung nicht öffnen.", "El lanzador no pudo abrir su conexión de red.", "Il launcher non ha potuto aprire la connessione di rete.", "O lançador não conseguiu abrir a ligação de rede.", "启动器无法初始化网络连接。", "啟動器無法初始化網路連線。"},
+    {"Check the connection and try again.", "Vérifiez la connexion et réessayez.", "Prüfe die Verbindung und versuche es noch einmal.", "Revisa la conexión e inténtalo de nuevo.", "Controlla la connessione e riprova.", "Verifique a ligação e tente de novo.", "请检查连接后重试。", "請檢查連線後重試。"},
+    {"ARMSX2-nx Update", "Mise à jour de ARMSX2-nx", "ARMSX2-nx-Update", "Actualización de ARMSX2-nx", "Aggiornamento di ARMSX2-nx", "Atualização de ARMSX2-nx", "ARMSX2-nx 更新", "ARMSX2-nx 更新"},
+    {"The SteamGridDB API key was rejected.", "La clé d'API SteamGridDB a été refusée.", "Der SteamGridDB-API-Schlüssel wurde abgelehnt.", "La clave de API de SteamGridDB fue rechazada.", "La chiave API di SteamGridDB è stata rifiutata.", "A chave de API do SteamGridDB foi recusada.", "SteamGridDB API 密钥被拒绝。", "SteamGridDB API 金鑰遭拒絕。"},
+    {"Could not connect to SteamGridDB.", "Connexion à SteamGridDB impossible.", "Keine Verbindung zu SteamGridDB.", "No se pudo conectar con SteamGridDB.", "Impossibile connettersi a SteamGridDB.", "Não foi possível ligar ao SteamGridDB.", "无法连接到 SteamGridDB。", "無法連線到 SteamGridDB。"},
+    {"No matching artwork was found.", "Aucune illustration correspondante.", "Keine passenden Bilder gefunden.", "No se encontraron ilustraciones.", "Nessuna immagine corrispondente trovata.", "Não foram encontradas imagens correspondentes.", "未找到匹配的图片。", "找不到相符的圖片。"},
+    {"SteamGridDB returned an unexpected error.", "SteamGridDB a renvoyé une erreur inattendue.", "SteamGridDB hat einen unerwarteten Fehler gemeldet.", "SteamGridDB devolvió un error inesperado.", "SteamGridDB ha restituito un errore imprevisto.", "O SteamGridDB devolveu um erro inesperado.", "SteamGridDB 返回了意外错误。", "SteamGridDB 傳回了意外錯誤。"},
+    {"Enter your free SteamGridDB API key", "Saisissez votre clé d'API SteamGridDB (gratuite)", "Gib deinen kostenlosen SteamGridDB-API-Schlüssel ein", "Introduce tu clave de API gratuita de SteamGridDB", "Inserisci la tua chiave API gratuita di SteamGridDB", "Introduza a sua chave de API gratuita do SteamGridDB", "输入您的免费 SteamGridDB API 密钥", "輸入您的免費 SteamGridDB API 金鑰"},
+    {"A SteamGridDB API key is required", "Une clé d'API SteamGridDB est nécessaire", "Ein SteamGridDB-API-Schlüssel ist nötig", "Se necesita una clave de API de SteamGridDB", "Serve una chiave API di SteamGridDB", "É necessária uma chave de API do SteamGridDB", "需要 SteamGridDB API 密钥", "需要 SteamGridDB API 金鑰"},
+    {"SteamGridDB API key rejected", "Clé d'API SteamGridDB refusée", "SteamGridDB-API-Schlüssel abgelehnt", "Clave de API de SteamGridDB rechazada", "Chiave API di SteamGridDB rifiutata", "Chave de API do SteamGridDB recusada", "SteamGridDB API 密钥被拒绝", "SteamGridDB API 金鑰遭拒絕"},
+    {"Custom search...", "Autre recherche...", "Eigene Suche...", "Otra búsqueda...", "Altra ricerca...", "Outra pesquisa...", "自定义搜索...", "自訂搜尋..."},
+    {"Custom SteamGridDB search", "Recherche SteamGridDB personnalisée", "Eigene SteamGridDB-Suche", "Búsqueda personalizada en SteamGridDB", "Ricerca personalizzata su SteamGridDB", "Pesquisa personalizada no SteamGridDB", "自定义 SteamGridDB 搜索", "自訂 SteamGridDB 搜尋"},
+    {"Cover download failed", "Échec du téléchargement de la jaquette", "Cover konnte nicht heruntergeladen werden", "No se pudo descargar la carátula", "Download della copertina non riuscito", "Falha ao transferir a capa", "封面下载失败", "封面下載失敗"},
+    {"The selected cover file is unavailable.", "Le fichier de jaquette choisi n'est pas disponible.", "Die gewählte Cover-Datei ist nicht verfügbar.", "El archivo de carátula elegido no está disponible.", "Il file di copertina scelto non è disponibile.", "O ficheiro de capa escolhido não está disponível.", "所选封面文件不可用。", "所選封面檔案無法使用。"},
+    {"The selected cover file is too large.", "Le fichier de jaquette choisi est trop gros.", "Die gewählte Cover-Datei ist zu groß.", "El archivo de carátula elegido es demasiado grande.", "Il file di copertina scelto è troppo grande.", "O ficheiro de capa escolhido é demasiado grande.", "所选封面文件过大。", "所選封面檔案過大。"},
+    {"ARMSX2-nx could not prepare the cover file safely.", "ARMSX2-nx n'a pas pu préparer le fichier de jaquette.", "ARMSX2-nx konnte die Cover-Datei nicht vorbereiten.", "ARMSX2-nx no pudo preparar el archivo de carátula.", "ARMSX2-nx non è riuscito a preparare il file della copertina.", "ARMSX2-nx não conseguiu preparar o ficheiro da capa.", "ARMSX2-nx 无法准备封面文件。", "ARMSX2-nx 無法準備封面檔案。"},
+    {"The selected file is not a supported image.", "Le fichier choisi n'est pas une image prise en charge.", "Die gewählte Datei ist kein unterstütztes Bild.", "El archivo elegido no es una imagen compatible.", "Il file scelto non è un'immagine supportata.", "O ficheiro escolhido não é uma imagem suportada.", "所选文件不是受支持的图片。", "所選檔案不是支援的圖片。"},
+    {"The selected image dimensions are too large.", "Les dimensions de l'image choisie sont trop grandes.", "Die Abmessungen des gewählten Bildes sind zu groß.", "Las dimensiones de la imagen elegida son demasiado grandes.", "Le dimensioni dell'immagine scelta sono eccessive.", "As dimensões da imagem escolhida são demasiado grandes.", "所选图片的尺寸过大。", "所選圖片的尺寸過大。"},
+    {"ARMSX2-nx could not convert the selected image to PNG.", "ARMSX2-nx n'a pas pu convertir l'image choisie en PNG.", "ARMSX2-nx konnte das gewählte Bild nicht in PNG umwandeln.", "ARMSX2-nx no pudo convertir la imagen elegida a PNG.", "ARMSX2-nx non è riuscito a convertire l'immagine scelta in PNG.", "ARMSX2-nx não conseguiu converter a imagem escolhida em PNG.", "ARMSX2-nx 无法将所选图像转换为 PNG。", "ARMSX2-nx 無法將所選圖片轉換為 PNG。"},
+    {"ARMSX2-nx could not verify the converted cover.", "ARMSX2-nx n'a pas pu vérifier la jaquette convertie.", "ARMSX2-nx konnte das umgewandelte Cover nicht prüfen.", "ARMSX2-nx no pudo comprobar la carátula convertida.", "ARMSX2-nx non è riuscito a verificare la copertina convertita.", "ARMSX2-nx não conseguiu verificar a capa convertida.", "ARMSX2-nx 无法验证转换后的封面。", "ARMSX2-nx 無法驗證轉換後的封面。"},
+    {"ARMSX2-nx could not save the converted cover.", "ARMSX2-nx n'a pas pu enregistrer la jaquette convertie.", "ARMSX2-nx konnte das umgewandelte Cover nicht speichern.", "ARMSX2-nx no pudo guardar la carátula convertida.", "ARMSX2-nx non è riuscito a salvare la copertina convertita.", "ARMSX2-nx não conseguiu guardar a capa convertida.", "ARMSX2-nx 无法保存转换后的封面。", "ARMSX2-nx 無法儲存轉換後的封面。"},
+    {"ARMSX2-nx could not replace the current cover safely.", "ARMSX2-nx n'a pas pu remplacer la jaquette actuelle.", "ARMSX2-nx konnte das aktuelle Cover nicht ersetzen.", "ARMSX2-nx no pudo sustituir la carátula actual.", "ARMSX2-nx non è riuscito a sostituire la copertina attuale.", "ARMSX2-nx não conseguiu substituir a capa atual.", "ARMSX2-nx 无法替换当前封面。", "ARMSX2-nx 無法取代目前的封面。"},
+    {"Cover import failed", "Échec de l'importation de la jaquette", "Cover konnte nicht importiert werden", "No se pudo importar la carátula", "Importazione della copertina non riuscita", "Falha ao importar a capa", "封面导入失败", "封面匯入失敗"},
+    {"The selected cover could not be imported safely.", "La jaquette sélectionnée n'a pas pu être importée en toute sécurité.", "Das ausgewählte Cover konnte nicht sicher importiert werden.", "No se pudo importar la carátula seleccionada de forma segura.", "Non è stato possibile importare la copertina selezionata in modo sicuro.", "Não foi possível importar a capa selecionada em segurança.", "所选封面无法安全导入。", "所選封面無法安全匯入。"},
+    {"Cover removal failed", "Échec de la suppression de la jaquette", "Cover konnte nicht entfernt werden", "No se pudo quitar la carátula", "Rimozione della copertina non riuscita", "Falha ao remover a capa", "封面移除失败", "封面移除失敗"},
+    {"Could not save the per-game settings.", "Impossible d'enregistrer les paramètres du jeu.", "Die Spieleinstellungen konnten nicht gespeichert werden.", "No se pudieron guardar los ajustes del juego.", "Impossibile salvare le impostazioni del gioco.", "Não foi possível guardar as definições do jogo.", "无法保存游戏设置。", "無法儲存遊戲設定。"},
+    {"Launch failed", "Échec du lancement", "Start fehlgeschlagen", "No se pudo iniciar", "Avvio non riuscito", "Falha ao iniciar", "启动失败", "啟動失敗"},
+    {"Could not extract the emulator (SD full?)", "Impossible d'extraire l'émulateur (carte SD pleine ?)", "Der Emulator konnte nicht entpackt werden (SD-Karte voll?)", "No se pudo extraer el emulador (¿tarjeta SD llena?)", "Impossibile estrarre l'emulatore (scheda SD piena?)", "Não foi possível extrair o emulador (cartão SD cheio?)", "无法解压模拟器（SD 卡已满？）", "無法解壓縮模擬器（SD 卡已滿？）"},
+    {"This launcher was built without the selected renderer's core.", "Ce lanceur a été créé sans le cœur du moteur de rendu choisi.", "Dieser Launcher wurde ohne den Kern des gewählten Renderers gebaut.", "Este lanzador se creó sin el núcleo del renderizador elegido.", "Questo launcher è stato creato senza il core del renderer scelto.", "Este lançador foi criado sem o núcleo do renderizador escolhido.", "此启动器构建时未包含所选渲染器的核心。", "此啟動器建置時未包含所選渲染器的核心。"},
+    {"Could not write the launch configuration", "Impossible d'écrire la configuration de lancement", "Die Startkonfiguration konnte nicht geschrieben werden", "No se pudo escribir la configuración de inicio", "Impossibile scrivere la configurazione di avvio", "Não foi possível escrever a configuração de arranque", "无法写入启动配置", "無法寫入啟動設定"},
+    {"The emulator's log: logs/emulog.txt", "Le journal de l'émulateur : logs/emulog.txt", "Das Protokoll des Emulators: logs/emulog.txt", "El registro del emulador: logs/emulog.txt", "Il registro dell'emulatore: logs/emulog.txt", "O registo do emulador: logs/emulog.txt", "模拟器日志：logs/emulog.txt", "模擬器日誌：logs/emulog.txt"},
+    {"The game could not start", "Le jeu n'a pas pu démarrer", "Das Spiel konnte nicht starten", "No se pudo iniciar el juego", "Impossibile avviare il gioco", "O jogo não conseguiu arrancar", "游戏未能启动", "遊戲未能啟動"},
+    {"This loader cannot start another program: open ARMSX2-nx from the Homebrew Menu.", "Ce chargeur ne peut pas lancer un autre programme : ouvrez ARMSX2-nx depuis le Homebrew Menu.", "Dieser Loader kann kein weiteres Programm starten: Öffne ARMSX2-nx über das Homebrew Menu.", "Este cargador no puede iniciar otro programa: abre ARMSX2-nx desde el Homebrew Menu.", "Questo loader non può avviare un altro programma: apri ARMSX2-nx dall'Homebrew Menu.", "Este carregador não consegue iniciar outro programa: abra ARMSX2-nx a partir do Homebrew Menu.", "此加载器无法启动其他程序：请从 Homebrew Menu 打开 ARMSX2-nx。", "此載入器無法啟動其他程式：請從 Homebrew Menu 開啟 ARMSX2-nx。"},
+    {"The source could not be read.", "La source n'a pas pu être lue.", "Die Quelle konnte nicht gelesen werden.", "No se pudo leer el origen.", "Impossibile leggere l'origine.", "Não foi possível ler a origem.", "无法读取源文件。", "無法讀取來源檔案。"},
+    {"The destination could not be written. Check its free space.", "Impossible d'écrire sur la destination. Vérifiez son espace libre.", "Das Ziel konnte nicht beschrieben werden. Prüfe den freien Speicherplatz.", "No se pudo escribir en el destino. Comprueba su espacio libre.", "Impossibile scrivere nella destinazione. Controlla lo spazio libero.", "Não foi possível escrever no destino. Verifique o espaço livre.", "无法写入目标位置。请检查其可用空间。", "無法寫入目的地。請檢查其可用空間。"},
+    {"The destination does not have enough free space.", "La destination n'a pas assez d'espace libre.", "Am Ziel ist nicht genug Speicherplatz frei.", "El destino no tiene suficiente espacio libre.", "La destinazione non ha abbastanza spazio libero.", "O destino não tem espaço livre suficiente.", "目标位置的可用空间不足。", "目的地的可用空間不足。"},
+    {"This USB drive is FAT32, which can't hold files of 4 GiB or more. exFAT and NTFS can.", "Cette clé USB est en FAT32, qui n'accepte pas les fichiers de 4 Gio ou plus. exFAT et NTFS les acceptent.", "Dieses USB-Laufwerk ist mit FAT32 formatiert und kann keine Dateien ab 4 GiB speichern. exFAT und NTFS können das.", "Esta unidad USB es FAT32, que no admite archivos de 4 GiB o más. exFAT y NTFS sí.", "Questa unità USB è FAT32, che non può contenere file di 4 GiB o più. exFAT e NTFS possono.", "Esta unidade USB é FAT32, que não aceita ficheiros de 4 GiB ou mais. exFAT e NTFS aceitam.", "此 USB 驱动器为 FAT32 格式，无法存放 4 GiB 或更大的文件。exFAT 和 NTFS 可以。", "此 USB 隨身碟為 FAT32 格式，無法存放 4 GiB 或更大的檔案。exFAT 和 NTFS 可以。"},
+    {"GitHub returned a release without a valid tag.", "GitHub a renvoyé une version sans numéro valide.", "GitHub hat eine Veröffentlichung ohne gültige Versionsnummer geliefert.", "GitHub devolvió una versión sin etiqueta válida.", "GitHub ha restituito una versione senza tag valido.", "O GitHub devolveu uma versão sem etiqueta válida.", "GitHub 返回的版本没有有效标签。", "GitHub 傳回的版本沒有有效標籤。"},
+    {"Could not initialize the network request.", "Impossible de préparer la requête réseau.", "Die Netzwerkanfrage konnte nicht vorbereitet werden.", "No se pudo preparar la petición de red.", "Impossibile preparare la richiesta di rete.", "Não foi possível preparar o pedido de rede.", "无法初始化网络请求。", "無法初始化網路請求。"},
+    {"Update check cancelled.", "Recherche de mise à jour annulée.", "Suche nach Updates abgebrochen.", "Búsqueda de actualizaciones cancelada.", "Controllo degli aggiornamenti annullato.", "Procura de atualizações cancelada.", "已取消检查更新。", "已取消檢查更新。"},
+    {"GitHub refused the request or its anonymous rate limit was reached.", "GitHub a refusé la requête, ou la limite des requêtes anonymes est atteinte.", "GitHub hat die Anfrage abgelehnt, oder die Grenze für anonyme Anfragen ist erreicht.", "GitHub rechazó la petición, o se alcanzó el límite de peticiones anónimas.", "GitHub ha rifiutato la richiesta, o è stato raggiunto il limite delle richieste anonime.", "O GitHub recusou o pedido, ou foi atingido o limite de pedidos anónimos.", "GitHub 拒绝了请求，或已达到匿名访问次数限制。", "GitHub 拒絕了請求，或已達到匿名存取次數限制。"},
+    {"No release has been published yet.", "Aucune version n'a encore été publiée.", "Es wurde noch keine Version veröffentlicht.", "Aún no se ha publicado ninguna versión.", "Non è ancora stata pubblicata alcuna versione.", "Ainda não foi publicada nenhuma versão.", "尚未发布任何版本。", "尚未發布任何版本。"},
+    {"Could not initialize the update download.", "Impossible de préparer le téléchargement de la mise à jour.", "Der Download des Updates konnte nicht vorbereitet werden.", "No se pudo preparar la descarga de la actualización.", "Impossibile preparare il download dell'aggiornamento.", "Não foi possível preparar a transferência da atualização.", "无法初始化更新下载。", "無法初始化更新下載。"},
+    {"The update download failed.", "Le téléchargement de la mise à jour a échoué.", "Der Download des Updates ist fehlgeschlagen.", "Falló la descarga de la actualización.", "Il download dell'aggiornamento non è riuscito.", "A transferência da atualização falhou.", "更新下载失败。", "更新下載失敗。"},
+    {"The installed launcher is missing or is not a regular file.", "Le lanceur installé est introuvable ou n'est pas un fichier normal.", "Der installierte Launcher fehlt oder ist keine normale Datei.", "Falta el lanzador instalado o no es un archivo normal.", "Il launcher installato manca o non è un file normale.", "O lançador instalado não existe ou não é um ficheiro normal.", "已安装的启动器缺失或不是普通文件。", "已安裝的啟動器遺失或不是一般檔案。"},
+    {"Could not remove the previous update backup.", "Impossible de supprimer l'ancienne copie de sauvegarde.", "Die Sicherung des letzten Updates konnte nicht entfernt werden.", "No se pudo eliminar la copia de la actualización anterior.", "Impossibile rimuovere il backup dell'aggiornamento precedente.", "Não foi possível remover a cópia da atualização anterior.", "无法删除上次更新的备份。", "無法刪除上次更新的備份。"},
+    {"Could not preserve the current launcher.", "Impossible de conserver le lanceur actuel.", "Der jetzige Launcher konnte nicht gesichert werden.", "No se pudo conservar el lanzador actual.", "Impossibile conservare il launcher attuale.", "Não foi possível preservar o lançador atual.", "无法备份当前启动器。", "無法備份目前的啟動器。"},
+    {"Could not activate the downloaded launcher.", "Impossible de mettre en place le lanceur téléchargé.", "Der heruntergeladene Launcher konnte nicht eingesetzt werden.", "No se pudo activar el lanzador descargado.", "Impossibile attivare il launcher scaricato.", "Não foi possível ativar o lançador transferido.", "无法启用下载的启动器。", "無法啟用下載的啟動器。"},
+    {"The installed launcher failed final validation.", "Le lanceur installé n'a pas passé la dernière vérification.", "Der installierte Launcher hat die letzte Prüfung nicht bestanden.", "El lanzador instalado no superó la comprobación final.", "Il launcher installato non ha superato la verifica finale.", "O lançador instalado falhou a verificação final.", "已安装的启动器未通过最终验证。", "已安裝的啟動器未通過最終驗證。"},
+    {"The GitHub release asset does not provide a valid SHA-256 digest.", "Le fichier de cette version sur GitHub n'a pas d'empreinte SHA-256 valide.", "Die Datei dieser Version auf GitHub hat keine gültige SHA-256-Prüfsumme.", "El archivo de esta versión en GitHub no tiene una suma SHA-256 válida.", "Il file di questa versione su GitHub non ha un'impronta SHA-256 valida.", "O ficheiro desta versão no GitHub não tem uma soma SHA-256 válida.", "GitHub 上的发布文件没有有效的 SHA-256 摘要。", "GitHub 上的發布檔案沒有有效的 SHA-256 摘要。"},
+    {"There is not enough free SD-card space for this update.", "La carte SD manque d'espace pour cette mise à jour.", "Auf der SD-Karte ist nicht genug Platz für dieses Update.", "No hay espacio suficiente en la tarjeta SD para esta actualización.", "Sulla scheda SD non c'è spazio sufficiente per questo aggiornamento.", "Não há espaço suficiente no cartão SD para esta atualização.", "SD 卡可用空间不足，无法更新。", "SD 卡可用空間不足，無法更新。"},
+    {"Could not create the update file on the SD card.", "Impossible de créer le fichier de mise à jour sur la carte SD.", "Die Update-Datei konnte nicht auf der SD-Karte erstellt werden.", "No se pudo crear el archivo de actualización en la tarjeta SD.", "Impossibile creare il file di aggiornamento sulla scheda SD.", "Não foi possível criar o ficheiro de atualização no cartão SD.", "无法在 SD 卡上创建更新文件。", "無法在 SD 卡上建立更新檔案。"},
+    {"Update download cancelled.", "Téléchargement de la mise à jour annulé.", "Download des Updates abgebrochen.", "Descarga de la actualización cancelada.", "Download dell'aggiornamento annullato.", "Transferência da atualização cancelada.", "已取消更新下载。", "已取消更新下載。"},
+    {"The update could not be written to the SD card.", "La mise à jour n'a pas pu être écrite sur la carte SD.", "Das Update konnte nicht auf die SD-Karte geschrieben werden.", "No se pudo escribir la actualización en la tarjeta SD.", "Impossibile scrivere l'aggiornamento sulla scheda SD.", "Não foi possível escrever a atualização no cartão SD.", "无法将更新写入 SD 卡。", "無法將更新寫入 SD 卡。"},
+    {"The downloaded update failed SHA-256 verification.", "La mise à jour téléchargée n'a pas passé la vérification SHA-256.", "Das heruntergeladene Update hat die SHA-256-Prüfung nicht bestanden.", "La actualización descargada no superó la verificación SHA-256.", "L'aggiornamento scaricato non ha superato la verifica SHA-256.", "A atualização transferida falhou a verificação SHA-256.", "下载的更新未通过 SHA-256 验证。", "下載的更新未通過 SHA-256 驗證。"},
+    {"The downloaded update is not a valid NRO.", "La mise à jour téléchargée n'est pas un NRO valide.", "Das heruntergeladene Update ist kein gültiges NRO.", "La actualización descargada no es un NRO válido.", "L'aggiornamento scaricato non è un NRO valido.", "A atualização transferida não é um NRO válido.", "下载的更新不是有效的 NRO。", "下載的更新不是有效的 NRO。"},
+    {"The latest release does not contain a downloadable NRO asset.", "La dernière version ne contient pas de fichier NRO à télécharger.", "Die neueste Version enthält keine NRO-Datei zum Herunterladen.", "La última versión no contiene un archivo NRO descargable.", "L'ultima versione non contiene un file NRO scaricabile.", "A versão mais recente não contém um ficheiro NRO para transferir.", "最新版本不包含可下载的 NRO 文件。", "最新版本不包含可下載的 NRO 檔案。"},
+    {"Could not remove an incomplete update download.", "Impossible de supprimer un téléchargement incomplet.", "Ein unvollständiger Download konnte nicht entfernt werden.", "No se pudo eliminar una descarga incompleta.", "Impossibile rimuovere un download incompleto.", "Não foi possível remover uma transferência incompleta.", "无法删除未完成的更新下载。", "無法刪除未完成的更新下載。"},
+    {"Could not restore the previous launcher after an interrupted update.", "Impossible de rétablir l'ancien lanceur après une mise à jour interrompue.", "Der vorige Launcher konnte nach einem abgebrochenen Update nicht wiederhergestellt werden.", "No se pudo recuperar el lanzador anterior tras una actualización interrumpida.", "Impossibile ripristinare il launcher precedente dopo un aggiornamento interrotto.", "Não foi possível repor o lançador anterior após uma atualização interrompida.", "更新中断后无法恢复原来的启动器。", "更新中斷後無法還原先前的啟動器。"},
+    {"Could not remove the previous launcher backup.", "Impossible de supprimer la copie de l'ancien lanceur.", "Die Sicherung des vorigen Launchers konnte nicht entfernt werden.", "No se pudo eliminar la copia del lanzador anterior.", "Impossibile rimuovere la copia del launcher precedente.", "Não foi possível remover a cópia do lançador anterior.", "无法删除旧启动器的备份。", "無法刪除舊啟動器的備份。"},
+    {"Could not roll back an invalid launcher update.", "Impossible d'annuler une mise à jour non valide du lanceur.", "Ein ungültiges Update des Launchers konnte nicht zurückgenommen werden.", "No se pudo deshacer una actualización no válida del lanzador.", "Impossibile annullare un aggiornamento non valido del launcher.", "Não foi possível reverter uma atualização inválida do lançador.", "无法回滚无效的启动器更新。", "無法復原無效的啟動器更新。"},
+    {"Enter both a username and password.", "Saisissez un nom d'utilisateur et un mot de passe.", "Benutzername und Passwort eingeben.", "Introduce el usuario y la contraseña.", "Inserisci nome utente e password.", "Introduza o nome de utilizador e a palavra-passe.", "请输入用户名和密码。", "請輸入使用者名稱和密碼。"},
+    {"Could not prepare the login request.", "Impossible de préparer la demande de connexion.", "Die Anmeldeanfrage konnte nicht vorbereitet werden.", "No se pudo preparar la solicitud de inicio de sesión.", "Impossibile preparare la richiesta di accesso.", "Não foi possível preparar o pedido de início de sessão.", "无法准备登录请求。", "無法準備登入要求。"},
+    {"Could not contact RetroAchievements. Check your internet connection.", "Impossible de contacter RetroAchievements. Vérifiez votre connexion Internet.", "RetroAchievements ist nicht erreichbar. Internetverbindung prüfen.", "No se pudo contactar con RetroAchievements. Comprueba la conexión a Internet.", "Impossibile contattare RetroAchievements. Controlla la connessione Internet.", "Não foi possível contactar o RetroAchievements. Verifique a ligação à Internet.", "无法连接 Retro成就。请检查网络连接。", "無法連線至 Retro成就。請檢查網路連線。"},
+    {"The username or password was rejected.", "Le nom d'utilisateur ou le mot de passe a été refusé.", "Benutzername oder Passwort wurde abgelehnt.", "El usuario o la contraseña se rechazaron.", "Il nome utente o la password sono stati rifiutati.", "O nome de utilizador ou a palavra-passe foi rejeitado.", "用户名或密码被拒绝。", "使用者名稱或密碼遭拒。"},
+    {"RetroAchievements is not available. Try again later.", "RetroAchievements est indisponible. Réessayez plus tard.", "RetroAchievements ist nicht verfügbar. Später erneut versuchen.", "RetroAchievements no está disponible. Inténtalo más tarde.", "RetroAchievements non è disponibile. Riprova più tardi.", "O RetroAchievements não está disponível. Tente mais tarde.", "Retro成就 暂时不可用。请稍后重试。", "Retro成就 暫時無法使用。請稍後再試。"},
+    {"RetroAchievements returned an invalid login response.", "RetroAchievements a renvoyé une réponse de connexion incorrecte.", "RetroAchievements hat eine ungültige Anmeldeantwort gesendet.", "RetroAchievements devolvió una respuesta de inicio de sesión no válida.", "RetroAchievements ha restituito una risposta di accesso non valida.", "O RetroAchievements devolveu uma resposta de início de sessão inválida.", "Retro成就 返回了无效的登录响应。", "Retro成就 傳回了無效的登入回應。"},
+    {"The login succeeded, but no account token was returned.", "La connexion a réussi, mais aucun jeton de compte n'a été renvoyé.", "Die Anmeldung war erfolgreich, aber es kam kein Konto-Token zurück.", "El inicio de sesión funcionó, pero no se recibió ningún token de cuenta.", "Accesso riuscito, ma non è stato ricevuto alcun token dell'account.", "O início de sessão funcionou, mas não foi recebido nenhum token da conta.", "登录成功，但未返回账户令牌。", "登入成功，但未傳回帳戶權杖。"},
+    {"The SMB connection was lost", "La connexion SMB a été perdue", "Die SMB-Verbindung ging verloren", "Se perdió la conexión SMB", "La connessione SMB è andata persa", "A ligação SMB perdeu-se", "SMB 连接已断开", "SMB 連線已中斷"},
+    {"Could not create the SMB client", "Impossible de créer le client SMB", "Der SMB-Client konnte nicht erstellt werden", "No se pudo crear el cliente SMB", "Impossibile creare il client SMB", "Não foi possível criar o cliente SMB", "无法创建 SMB 客户端", "無法建立 SMB 用戶端"},
+    {"SMB share was unmounted", "Le partage SMB a été déconnecté", "Die SMB-Freigabe wurde getrennt", "El recurso SMB se desconectó", "La condivisione SMB è stata scollegata", "A partilha SMB foi desligada", "SMB 共享已断开", "SMB 共用已中斷連線"},
+    {"SMB connection cancelled", "Connexion SMB annulée", "SMB-Verbindung abgebrochen", "Conexión SMB cancelada", "Connessione SMB annullata", "Ligação SMB cancelada", "SMB 连接已取消", "SMB 連線已取消"},
+    {"SMB connection timed out", "Le partage SMB n'a pas répondu à temps", "Zeitüberschreitung bei der SMB-Verbindung", "Se agotó el tiempo de la conexión SMB", "Tempo scaduto per la connessione SMB", "A ligação SMB excedeu o tempo limite", "SMB 连接超时", "SMB 連線逾時"},
+    {"Could not connect to the SMB share", "Connexion au partage SMB impossible", "Verbindung zur SMB-Freigabe nicht möglich", "No se pudo conectar al recurso SMB", "Impossibile connettersi alla condivisione SMB", "Não foi possível ligar à partilha SMB", "无法连接到 SMB 共享", "無法連線至 SMB 共用"},
+    {"USB storage is not initialized", "Le stockage USB n'est pas initialisé", "Der USB-Speicher ist nicht initialisiert", "El almacenamiento USB no está inicializado", "L'archiviazione USB non è inizializzata", "O armazenamento USB não foi inicializado", "USB 存储尚未初始化", "USB 儲存裝置尚未初始化"},
+    {"The USB drive is no longer connected", "La clé USB n'est plus connectée", "Das USB-Laufwerk ist nicht mehr verbunden", "La unidad USB ya no está conectada", "L'unità USB non è più collegata", "A unidade USB já não está ligada", "USB 驱动器已断开连接", "USB 隨身碟已中斷連線"},
+    {"Could not safely eject the USB drive; close files using it and try again", "Impossible d'éjecter la clé USB : fermez les fichiers utilisés et réessayez", "Das USB-Laufwerk konnte nicht ausgeworfen werden: Schließe geöffnete Dateien und versuche es erneut", "No se pudo expulsar la unidad USB: cierra los archivos en uso e inténtalo de nuevo", "Impossibile espellere l'unità USB: chiudi i file in uso e riprova", "Não foi possível ejetar a unidade USB: feche os ficheiros em uso e tente de novo", "无法安全弹出 USB 驱动器：请关闭正在使用的文件后重试", "無法安全退出 USB 隨身碟：請關閉使用中的檔案後再試一次"},
+    {"SMB share settings are incomplete", "Les paramètres du partage SMB sont incomplets", "Die Einstellungen der SMB-Freigabe sind unvollständig", "Los ajustes del recurso SMB están incompletos", "Le impostazioni della condivisione SMB sono incomplete", "As definições da partilha SMB estão incompletas", "SMB 共享设置不完整", "SMB 共用設定不完整"},
+    {"Deko3D (native)", "Deko3D (natif)", "Deko3D (nativ)", "Deko3D (nativo)", "Deko3D (nativo)", "Deko3D (nativo)", "Deko3D（原生）", "Deko3D（原生）"},
+    {"OpenGL (NVC0)", "OpenGL (NVC0)", "OpenGL (NVC0)", "OpenGL (NVC0)", "OpenGL (NVC0)", "OpenGL (NVC0)", "OpenGL (NVC0)", "OpenGL (NVC0)"},
+    {"Stretch", "Étirer", "Strecken", "Estirar", "Allunga", "Esticar", "拉伸", "拉伸"},
+    {"Custom", "Personnalisé", "Eigene", "Personalizado", "Personalizzato", "Personalizado", "自定义", "自訂"},
+    {"Nearest", "Plus proche", "Nächster Nachbar", "Más cercano", "Più vicino", "Mais próximo", "最近邻", "最近鄰"},
+    {"Top left", "En haut à gauche", "Oben links", "Arriba a la izquierda", "In alto a sinistra", "Em cima à esquerda", "左上", "左上"},
+    {"Top center", "En haut au centre", "Oben mittig", "Arriba en el centro", "In alto al centro", "Superior central", "上中", "上方中央"},
+    {"Top right", "En haut à droite", "Oben rechts", "Arriba a la derecha", "In alto a destra", "Em cima à direita", "右上", "右上"},
+    {"Bottom left", "En bas à gauche", "Unten links", "Abajo a la izquierda", "In basso a sinistra", "Em baixo à esquerda", "左下", "左下"},
+    {"Bottom center", "En bas au centre", "Unten mittig", "Abajo en el centro", "In basso al centro", "Inferior central", "下中", "下方中央"},
+    {"Bottom right", "En bas à droite", "Unten rechts", "Abajo a la derecha", "In basso a destra", "Em baixo à direita", "右下", "右下"},
+    {"Disabled", "Désactivé", "Deaktiviert", "Desactivado", "Disabilitato", "Desativado", "已禁用", "已停用"},
+    {"Minimum", "Minimum", "Minimum", "Mínimo", "Minimo", "Mínimo", "最低", "最低"},
+    {"Medium", "Moyen", "Mittel", "Medio", "Medio", "Médio", "中", "中"},
+    {"High", "Élevé", "Hoch", "Alto", "Alto", "Alto", "高", "高"},
+    {"Full", "Complet", "Vollständig", "Completo", "Completo", "Completo", "完全", "完全"},
+    {"Maximum", "Maximum", "Maximum", "Máximo", "Massimo", "Máximo", "最高", "最高"},
+    {"Accurate", "Précis", "Genau", "Preciso", "Preciso", "Preciso", "精确", "精確"},
+    {"Left stick click", "Clic du stick gauche", "Linken Stick drücken", "Pulsar el stick izquierdo", "Clic levetta sinistra", "Premir o manípulo esquerdo", "按下左摇杆", "按下左搖桿"},
+    {"Right stick click", "Clic du stick droit", "Rechten Stick drücken", "Pulsar el stick derecho", "Clic levetta destra", "Premir o manípulo direito", "按下右摇杆", "按下右搖桿"},
+    {"Plus", "Plus", "Plus", "Más", "Più", "Mais", "加号键", "加號鍵"},
+    {"Minus", "Moins", "Minus", "Menos", "Meno", "Menos", "减号键", "減號鍵"},
+    {"D-pad up", "Haut (croix)", "Steuerkreuz oben", "Cruceta arriba", "Croce direzionale su", "Direcional para cima", "方向键上", "方向鍵上"},
+    {"D-pad down", "Bas (croix)", "Steuerkreuz unten", "Cruceta abajo", "Croce direzionale giù", "Direcional para baixo", "方向键下", "方向鍵下"},
+    {"D-pad left", "Gauche (croix)", "Steuerkreuz links", "Cruceta izquierda", "Croce direzionale sinistra", "Direcional para a esquerda", "方向键左", "方向鍵左"},
+    {"D-pad right", "Droite (croix)", "Steuerkreuz rechts", "Cruceta derecha", "Croce direzionale destra", "Direcional para a direita", "方向键右", "方向鍵右"},
+    {"Triangle", "Triangle", "Dreieck", "Triángulo", "Triangolo", "Triângulo", "三角键", "三角鍵"},
+    {"Circle", "Rond", "Kreis", "Círculo", "Cerchio", "Círculo", "圆圈键", "圓圈鍵"},
+    {"Cross", "Croix", "Kreuz", "Cruz", "Croce", "Cruz", "叉键", "叉鍵"},
+    {"Square", "Carré", "Quadrat", "Cuadrado", "Quadrato", "Quadrado", "方块键", "方塊鍵"},
+    {"Half", "Demi", "Halb", "Mitad", "Metà", "Metade", "二分之一", "二分之一"},
+    {"Depth", "Profondeur", "Tiefe", "Profundidad", "Profondità", "Profundidade", "深度", "深度"},
+    {"Manual", "Manuel", "Manuell", "Manual", "Manuale", "Manual", "手动", "手動"},
+    {"Adaptive", "Adaptatif", "Adaptiv", "Adaptativo", "Adattivo", "Adaptativo", "自适应", "自適應"},
+    {"Classic", "Classique", "Klassisch", "Clásico", "Classico", "Clássico", "经典", "經典"},
+    {"Resolution scale", "Échelle de résolution", "Auflösungsskalierung", "Escala de resolución", "Scala di risoluzione", "Escala de resolução", "分辨率缩放", "解析度縮放"},
+    {"Aspect ratio", "Format d'image", "Seitenverhältnis", "Relación de aspecto", "Proporzioni", "Proporção do ecrã", "宽高比", "長寬比"},
+    {"Integer scaling", "Mise à l'échelle entière", "Ganzzahlige Skalierung", "Escalado entero", "Ridimensionamento intero", "Escala inteira", "整数缩放", "整數縮放"},
+    {"Rotation", "Rotation", "Drehung", "Rotación", "Rotazione", "Rotação", "旋转", "旋轉"},
+    {"Show FPS", "Afficher les FPS", "FPS anzeigen", "Mostrar FPS", "Mostra FPS", "Mostrar FPS", "显示 FPS", "顯示 FPS"},
+    {"Anisotropic filtering", "Filtrage anisotrope", "Anisotrope Filterung", "Filtrado anisotrópico", "Filtro anisotropico", "Filtragem anisotrópica", "各向异性过滤", "各向異性過濾"},
+    {"FSR sharpness", "Netteté FSR", "FSR-Schärfe", "Nitidez de FSR", "Nitidezza FSR", "Nitidez do FSR", "FSR 锐度", "FSR 銳利度"},
+    {"Volume", "Volume", "Lautstärke", "Volumen", "Volume", "Volume", "音量", "音量"},
+    {"VSync", "VSync", "VSync", "VSync", "VSync", "VSync", "垂直同步", "垂直同步"},
+    {"Fast-forward speed", "Vitesse d'avance rapide", "Vorspulgeschwindigkeit", "Velocidad de avance rápido", "Velocità avanzamento rapido", "Velocidade de avanço rápido", "快进速度", "快轉速度"},
+    {"Encore mode", "Mode Encore", "Zugabemodus", "Modo Encore", "Modalità Encore", "Modo Encore", "回味模式", "Encore 模式"},
+    {"Multiplier", "Multiplicateur", "Multiplikator", "Multiplicador", "Moltiplicatore", "Multiplicador", "倍率", "倍率"},
+    {"MAKO Scaler", "MAKO Scaler", "MAKO Scaler", "MAKO Scaler", "MAKO Scaler", "MAKO Scaler", "MAKO 缩放器", "MAKO 縮放器"},
+    {"MAKO SMAA", "MAKO SMAA", "MAKO SMAA", "MAKO SMAA", "MAKO SMAA", "MAKO SMAA", "MAKO SMAA", "MAKO SMAA"},
+    {"Frame generation multiplier", "Multiplicateur de génération d'images", "Multiplikator der Bildgenerierung", "Multiplicador de generación de fotogramas", "Moltiplicatore di generazione dei fotogrammi", "Multiplicador de geração de fotogramas", "帧生成倍率", "畫格生成倍率"},
+    {"Unknown installation error", "Erreur d'installation inconnue", "Unbekannter Installationsfehler", "Error de instalación desconocido", "Errore di installazione sconosciuto", "Erro de instalação desconhecido", "未知安装错误", "未知安裝錯誤"},
+    {"No free filesystem slot is available for the SMB share", "Trop de stockages sont connectés pour ajouter ce partage SMB", "Es sind zu viele Speicher verbunden, um diese SMB-Freigabe hinzuzufügen", "Hay demasiados almacenamientos conectados para añadir este recurso SMB", "Ci sono troppe memorie connesse per aggiungere questa condivisione SMB", "Há demasiados armazenamentos ligados para adicionar esta partilha SMB", "没有可用于此 SMB 共享的文件系统位置", "沒有可用於此 SMB 共用的檔案系統位置"},
+    {"Fixed", "Fixe", "Fest", "Fijo", "Fissa", "Fixo", "固定", "固定"},
+    {"GameShare player", "Joueur GameShare", "GameShare-Spieler", "Jugador de GameShare", "Giocatore GameShare", "Jogador GameShare", "GameShare 玩家", "GameShare 玩家"},
+    {"Frame generation mode", "Mode de génération d'images", "Modus der Bildgenerierung", "Modo de generación de fotogramas", "Modalità di generazione dei fotogrammi", "Modo de geração de fotogramas", "帧生成模式", "畫格生成模式"},
 };
 
 std::string SystemCode()
@@ -469,58 +649,25 @@ std::string SystemCode()
     return "en";
   }
 }
+int LanguageIndex(std::string_view code)
+{
+  const auto found = std::find(s_languages.begin(), s_languages.end(), code);
+  return found == s_languages.end() ? 0 : static_cast<int>(found - s_languages.begin());
+}
 }  // namespace
 
-const std::vector<LauncherLanguage>& LauncherLocalization::Languages()
+void LauncherLocalization::SetLanguage(std::string_view preference)
 {
-  static const std::vector<LauncherLanguage> languages(s_languages.begin(), s_languages.end());
-  return languages;
-}
-
-int LauncherLocalization::FindLanguage(std::string_view code)
-{
-  const auto& languages = Languages();
-  const auto found = std::find_if(languages.begin(), languages.end(),
-                                  [&](const auto& item) { return code == item.code; });
-  return found == languages.end() ? 0 : static_cast<int>(found - languages.begin());
-}
-
-bool LauncherLocalization::SetLanguage(std::string_view preference)
-{
-  const int selected = FindLanguage(preference);
-  m_preference = Languages()[selected].code;
+  m_preference = s_languages[LanguageIndex(preference)];
   m_resolved = m_preference == "system" ? SystemCode() : m_preference;
   m_catalog.clear();
-  int column = 0;
-  if (m_resolved == "fr") column = 1;
-  else if (m_resolved == "de") column = 2;
-  else if (m_resolved == "es") column = 3;
-  else if (m_resolved == "it") column = 4;
-  else if (m_resolved == "pt") column = 5;
-  else if (m_resolved == "zh-Hans") column = 6;
-  else if (m_resolved == "zh-Hant") column = 7;
-  if (column)
-  {
+  if (const int language = LanguageIndex(m_resolved); language > 1)
     for (const Translation& item : s_text)
-    {
-      const char* values[] = {
-          item.en, item.fr, item.de, item.es, item.it, item.pt, item.zhHans, item.zhHant};
-      if (values[column] && values[column][0])
-        m_catalog.emplace(item.en, values[column]);
-    }
-  }
-  return true;
+      m_catalog.emplace(item.en, item.others[language - 2]);
 }
 
 std::string_view LauncherLocalization::Translate(std::string_view source) const
 {
-  const auto found = m_catalog.find(std::string(source));
-  return found == m_catalog.end() ? source : std::string_view(found->second);
-}
-
-const char* LauncherLocalization::DisplayName() const
-{
-  const auto& languages = Languages();
-  const int index = FindLanguage(m_preference);
-  return languages[index].name;
+  const auto found = m_catalog.find(source);
+  return found == m_catalog.end() ? source : found->second;
 }
