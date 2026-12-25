@@ -109,7 +109,7 @@ namespace
 	constexpr const char* LAUNCH_ERROR_PATH = "sdmc:/switch/armsx2-nx/launch_error.txt";
 	constexpr u64 IDLE_POLL_NS = 8'000'000ULL;
 
-	constexpr u64 INPUT_POLL_NS = 16'000'000ULL;
+	constexpr u64 INPUT_POLL_NS = 4'000'000ULL;
 	constexpr float STICK_DEADZONE = 0.15f;
 	constexpr u32 NUM_LOCAL_PLAYERS = SwitchInput::NUM_PLAYERS;
 	static_assert(NUM_LOCAL_PLAYERS == Pad::NUM_CONTROLLER_PORTS);
