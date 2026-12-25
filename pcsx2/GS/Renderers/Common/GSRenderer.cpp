@@ -1094,7 +1094,8 @@ void GSRenderer::PushVsyncRecord(GSBackQueue::VsyncRecord rec, const std::option
 	if (!m_queued_vsync_regs)
 		m_queued_vsync_regs = std::make_unique<GSPrivRegSet[]>(MAX_QUEUED_VSYNCS);
 	rec.regs_slot = static_cast<u8>(m_vsyncs_queued % MAX_QUEUED_VSYNCS);
-	std::memcpy(&m_queued_vsync_regs[rec.regs_slot], m_regs, sizeof(GSPrivRegSet));
+	// (this object's m_regs points at an older vsync's copy while the back thread runs that one)
+	std::memcpy(&m_queued_vsync_regs[rec.regs_slot], m_parse_target->m_regs, sizeof(GSPrivRegSet));
 	m_vsyncs_queued++;
 	if (show)
 	{
