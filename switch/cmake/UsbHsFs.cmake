@@ -47,7 +47,8 @@ set(_armsx2_libusbhsfs_patches
 	"${_armsx2_libusbhsfs_uasp_dir}/0001-add-uasp-transport-hooks.patch"
 	"${_armsx2_libusbhsfs_uasp_dir}/0002-fallback-to-bot-interface.patch"
 	"${_armsx2_libusbhsfs_uasp_dir}/0003-cleanup-after-uasp-reset.patch"
-	"${_armsx2_libusbhsfs_uasp_dir}/0004-fix-fatfs-lock-order.patch")
+	"${_armsx2_libusbhsfs_uasp_dir}/0004-fix-fatfs-lock-order.patch"
+	"${_armsx2_libusbhsfs_uasp_dir}/0005-limit-wait-for-exit-event.patch")
 foreach(_patch IN LISTS _armsx2_libusbhsfs_patches)
 	execute_process(
 		COMMAND "${GIT_EXECUTABLE}" -c "safe.directory=${libusbhsfs_SOURCE_DIR}"
