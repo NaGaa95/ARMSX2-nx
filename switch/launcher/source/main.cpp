@@ -746,7 +746,7 @@ static const SettingHelpEntry SETTING_HELP[] = {
   {"SPU2/Output/BufferMS", "Audio latency",
    "Sets how much sound is buffered. Larger buffers absorb uneven performance; smaller ones lower the delay."},
   {"SPU2/Output/OutputLatencyMS", "Audio latency",
-   "Sets the output device's latency target."},
+   "Sets how much sound the console's audio output has queued. Each 5 ms here is one buffer: 20 is four, about 43 ms with audren and 85 ms with audout. Lower values lower the delay; raise it if the sound crackles."},
   {"EmuCore/Speedhacks/EECycleRate", "Performance",
    "Underclocks (below 100%) or overclocks the emulated Emotion Engine. Underclocking saves CPU time in heavy games but can slow them down."},
   {"EmuCore/Speedhacks/EECycleSkip", "Performance",

@@ -664,6 +664,13 @@ void AudioStream::StopWorker()
 	m_worker.reset();
 }
 
+#ifdef __SWITCH__
+u32 AudioStream::GetDeviceBufferCount() const
+{
+	return m_parameters.minimal_output_latency ? 2 : std::clamp(m_parameters.output_latency_ms / 5, 2, 16);
+}
+#endif
+
 void AudioStream::AllocateBuffer()
 {
 	// use a larger buffer when time stretching, since we need more input

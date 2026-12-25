@@ -36,7 +36,6 @@ namespace
 		static constexpr u32 NUM_CHANNELS = 2;
 		static constexpr u32 BUFFER_FRAMES = 512;
 		static constexpr u32 BUFFER_SAMPLES = BUFFER_FRAMES * NUM_CHANNELS;
-		static constexpr u32 NUM_BUFFERS = 4;
 
 		void ThreadEntry();
 		void FillBuffer(s16* out);
@@ -93,13 +92,14 @@ bool AudrenAudioStream::Initialize(bool stretch_enabled, Error* error)
 	BaseInitialize(&StereoSampleReaderImpl, stretch_enabled);
 
 	u32 result = 0;
-	m_audren = switchAudrenOpen(m_sample_rate, BUFFER_FRAMES, NUM_BUFFERS, &result);
+	const u32 num_buffers = GetDeviceBufferCount();
+	m_audren = switchAudrenOpen(m_sample_rate, BUFFER_FRAMES, num_buffers, &result);
 	if (!m_audren)
 	{
 		Error::SetStringFmt(error, "The audio renderer could not start: 0x{:08x}", result);
 		return false;
 	}
-	Console.WriteLn("audren started: %u Hz, %u x %u-frame buffers.", m_sample_rate, NUM_BUFFERS, BUFFER_FRAMES);
+	Console.WriteLn("audren started: %u Hz, %u x %u-frame buffers.", m_sample_rate, num_buffers, BUFFER_FRAMES);
 
 	m_quit.store(false, std::memory_order_relaxed);
 	m_thread = std::thread(&AudrenAudioStream::ThreadEntry, this);

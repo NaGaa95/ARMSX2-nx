@@ -136,6 +136,11 @@ protected:
 
 	void ReadFrames(SampleType* samples, u32 num_frames);
 
+#ifdef __SWITCH__
+	/// How many buffers audren or audout has queued: one for each 5 ms of the latency setting, four at its default.
+	u32 GetDeviceBufferCount() const;
+#endif
+
 	template <AudioExpansionMode mode, ReadChannel c0 = READ_CHANNEL_NONE, ReadChannel c1 = READ_CHANNEL_NONE,
 		ReadChannel c2 = READ_CHANNEL_NONE, ReadChannel c3 = READ_CHANNEL_NONE, ReadChannel c4 = READ_CHANNEL_NONE,
 		ReadChannel c5 = READ_CHANNEL_NONE, ReadChannel c6 = READ_CHANNEL_NONE, ReadChannel c7 = READ_CHANNEL_NONE>

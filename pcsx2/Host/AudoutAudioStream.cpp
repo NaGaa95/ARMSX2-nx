@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include <vector>
 
 namespace
 {
@@ -40,7 +41,6 @@ namespace
 		static constexpr u32 BUFFER_SAMPLES = BUFFER_FRAMES * NUM_CHANNELS;
 		static constexpr u64 BUFFER_BYTES = BUFFER_SAMPLES * sizeof(s16);
 		static_assert((BUFFER_BYTES % 0x1000) == 0, "audout buffers must be a multiple of 0x1000");
-		static constexpr u32 NUM_BUFFERS = 4;
 
 		void ThreadEntry();
 		void FillBuffer(AudioOutBuffer& buf);
@@ -50,8 +50,8 @@ namespace
 		std::atomic_bool m_quit{false};
 		bool m_audout_open = false;
 
-		std::array<AudioOutBuffer, NUM_BUFFERS> m_buffers = {};
-		std::array<void*, NUM_BUFFERS> m_buffer_mem = {};
+		std::vector<AudioOutBuffer> m_buffers;
+		std::vector<void*> m_buffer_mem;
 
 		std::array<SampleType, BUFFER_SAMPLES> m_float_scratch = {};
 	};
@@ -140,7 +140,9 @@ bool AudoutAudioStream::Initialize(bool stretch_enabled, Error* error)
 						"pitch may be off.", m_sample_rate, device_rate);
 	}
 
-	for (u32 i = 0; i < NUM_BUFFERS; i++)
+	m_buffers.resize(GetDeviceBufferCount());
+	m_buffer_mem.resize(m_buffers.size());
+	for (size_t i = 0; i < m_buffers.size(); i++)
 	{
 		void* const mem = std::aligned_alloc(0x1000, BUFFER_BYTES);
 		if (!mem)
@@ -158,8 +160,8 @@ bool AudoutAudioStream::Initialize(bool stretch_enabled, Error* error)
 		m_buffers[i].data_offset = 0;
 	}
 
-	Console.WriteLn("audout started: %u Hz, %u channels, %u x %u-frame buffers.",
-		device_rate, audoutGetChannelCount(), NUM_BUFFERS, BUFFER_FRAMES);
+	Console.WriteLn("audout started: %u Hz, %u channels, %zu x %u-frame buffers.",
+		device_rate, audoutGetChannelCount(), m_buffers.size(), BUFFER_FRAMES);
 
 	m_quit.store(false, std::memory_order_relaxed);
 	m_thread = std::thread(&AudoutAudioStream::ThreadEntry, this);
