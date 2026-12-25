@@ -271,6 +271,8 @@ std::unique_ptr<GSDownloadTextureDK> GSDownloadTextureDK::Create(GSDeviceDK* dev
 		Console.Error("DK3D: failed to allocate %u byte readback buffer.", buffer_size);
 		return nullptr;
 	}
+	// (no line of the memory's last user may be written back over what the GPU copies there)
+	dkMemBlockFlushCpuCache(memblock, 0, block_size);
 
 	auto tex = std::unique_ptr<GSDownloadTextureDK>(
 		new GSDownloadTextureDK(device, memblock, block_size, buffer_size, width, height, format));
