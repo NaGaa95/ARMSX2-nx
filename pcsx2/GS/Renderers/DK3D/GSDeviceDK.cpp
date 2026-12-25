@@ -308,7 +308,7 @@ public:
 		DkMemBlockMaker maker;
 		dkMemBlockMakerDefaults(&maker, device, TFX_CODE_SIZE);
 		maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code;
-		m_code = dkMemBlockCreate(&maker);
+		m_code = dkMemBlockTryCreate(&maker);
 		if (!m_code)
 			return;
 
@@ -667,7 +667,7 @@ bool GSDeviceDK::CreateDeviceObjects()
 
 		dkMemBlockMakerDefaults(&memblock_maker, m_device, CMDBUF_SIZE);
 		memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-		ctx.cmdbuf_memblock = dkMemBlockCreate(&memblock_maker);
+		ctx.cmdbuf_memblock = dkMemBlockTryCreate(&memblock_maker);
 		if (!ctx.cmdbuf_memblock)
 			return false;
 
@@ -678,32 +678,32 @@ bool GSDeviceDK::CreateDeviceObjects()
 
 		dkMemBlockMakerDefaults(&memblock_maker, m_device, VERTEX_BUFFER_SIZE);
 		memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-		ctx.vertex_memblock = dkMemBlockCreate(&memblock_maker);
+		ctx.vertex_memblock = dkMemBlockTryCreate(&memblock_maker);
 		if (!ctx.vertex_memblock)
 			return false;
 
 		dkMemBlockMakerDefaults(&memblock_maker, m_device, INDEX_BUFFER_SIZE);
 		memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-		ctx.index_memblock = dkMemBlockCreate(&memblock_maker);
+		ctx.index_memblock = dkMemBlockTryCreate(&memblock_maker);
 		if (!ctx.index_memblock)
 			return false;
 
 		dkMemBlockMakerDefaults(&memblock_maker, m_device, UNIFORM_BUFFER_SIZE);
 		memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-		ctx.uniform_memblock = dkMemBlockCreate(&memblock_maker);
+		ctx.uniform_memblock = dkMemBlockTryCreate(&memblock_maker);
 		if (!ctx.uniform_memblock)
 			return false;
 
 		dkMemBlockMakerDefaults(&memblock_maker, m_device, STAGING_BUFFER_SIZE);
 		memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-		ctx.staging_memblock = dkMemBlockCreate(&memblock_maker);
+		ctx.staging_memblock = dkMemBlockTryCreate(&memblock_maker);
 		if (!ctx.staging_memblock)
 			return false;
 
 		dkMemBlockMakerDefaults(&memblock_maker, m_device,
 			AlignUp(NUM_IMAGE_DESCRIPTORS * sizeof(DkImageDescriptor), DK_MEMBLOCK_ALIGNMENT));
 		memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-		ctx.descriptor_memblock = dkMemBlockCreate(&memblock_maker);
+		ctx.descriptor_memblock = dkMemBlockTryCreate(&memblock_maker);
 		if (!ctx.descriptor_memblock)
 			return false;
 	}
@@ -744,7 +744,7 @@ bool GSDeviceDK::CreateDeviceObjects()
 	const u32 descriptor_size = AlignUp(NUM_SAMPLERS * sizeof(DkSamplerDescriptor), DK_MEMBLOCK_ALIGNMENT);
 	dkMemBlockMakerDefaults(&memblock_maker, m_device, descriptor_size);
 	memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-	m_sampler_memblock = dkMemBlockCreate(&memblock_maker);
+	m_sampler_memblock = dkMemBlockTryCreate(&memblock_maker);
 	if (!m_sampler_memblock)
 		return false;
 	m_sampler_descriptor_set = dkMemBlockGetGpuAddr(m_sampler_memblock);
@@ -760,7 +760,7 @@ bool GSDeviceDK::CreateDeviceObjects()
 		const u32 blank_size = AlignUp(static_cast<u32>(dkImageLayoutGetSize(&layout)), DK_MEMBLOCK_ALIGNMENT);
 		dkMemBlockMakerDefaults(&memblock_maker, m_device, blank_size);
 		memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
-		m_blank_memblock = dkMemBlockCreate(&memblock_maker);
+		m_blank_memblock = dkMemBlockTryCreate(&memblock_maker);
 		if (!m_blank_memblock)
 			return false;
 		std::memset(dkMemBlockGetCpuAddr(m_blank_memblock), 0, blank_size);
@@ -773,7 +773,7 @@ bool GSDeviceDK::CreateDeviceObjects()
 	// GPU-timing report buffer
 	dkMemBlockMakerDefaults(&memblock_maker, m_device, DK_MEMBLOCK_ALIGNMENT);
 	memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-	m_timestamp_memblock = dkMemBlockCreate(&memblock_maker);
+	m_timestamp_memblock = dkMemBlockTryCreate(&memblock_maker);
 	if (m_timestamp_memblock)
 		std::memset(dkMemBlockGetCpuAddr(m_timestamp_memblock), 0, DK_MEMBLOCK_ALIGNMENT);
 
@@ -789,6 +789,8 @@ bool GSDeviceDK::CreateDeviceObjects()
 
 	Horizon::Breadcrumb("DK3D: LoadShaders");
 	LoadShaders();
+	if (!m_code_memblock)
+		return false;
 	Horizon::Breadcrumb("DK3D: LoadShaders done");
 	if (!m_convert_shaders_ok)
 		Console.Warning("DK3D: No shaders available. Things will be broken.");
@@ -801,7 +803,7 @@ bool GSDeviceDK::CreateDeviceObjects()
 	{
 		dkMemBlockMakerDefaults(&memblock_maker, m_device, AlignUp(EXPAND_INDEX_BUFFER_SIZE, DK_MEMBLOCK_ALIGNMENT));
 		memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-		m_expand_index_memblock = dkMemBlockCreate(&memblock_maker);
+		m_expand_index_memblock = dkMemBlockTryCreate(&memblock_maker);
 		if (m_expand_index_memblock)
 		{
 			u32* idx = static_cast<u32*>(dkMemBlockGetCpuAddr(m_expand_index_memblock));
@@ -1005,17 +1007,20 @@ void GSDeviceDK::AddCmdMemoryThunk(void* userData, DkCmdBuf cmdbuf, size_t minRe
 
 void GSDeviceDK::AddCmdMemory(DkCmdBuf cmdbuf, size_t minReqSize)
 {
-	const u32 size = AlignUp(std::max<u32>(static_cast<u32>(minReqSize), CMDBUF_SIZE), DK_MEMBLOCK_ALIGNMENT);
+	const u32 min_size = AlignUp(static_cast<u32>(minReqSize), DK_MEMBLOCK_ALIGNMENT);
+	u32 size = std::max(min_size, CMDBUF_SIZE);
 	Console.Warning("DK3D: command buffer overflowed (need %zu bytes). Allocating %u more.", minReqSize, size);
 
-	DkMemBlockMaker memblock_maker;
-	dkMemBlockMakerDefaults(&memblock_maker, m_device, size);
-	memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-	DkMemBlock block = dkMemBlockCreate(&memblock_maker);
-	if (!block)
+	// (deko3d calls this in the middle of a command, so nothing can be submitted)
+	DkMemBlock block;
+	while (!(block = CreateMemBlock(size, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached, false)))
 	{
-		Console.Error("DK3D: failed to allocate overflow command memory.");
-		return;
+		if (size == min_size)
+		{
+			Console.Error("DK3D: failed to allocate overflow command memory.");
+			return;
+		}
+		size = std::max(min_size, size / 16);
 	}
 
 	m_frames[m_frame_index].extra_cmdbuf_memblocks.push_back(block);
@@ -1027,9 +1032,8 @@ DkMemBlock GSDeviceDK::AllocateFrameMemory(u32 size)
 	const u32 block_size = AlignUp(size, DK_MEMBLOCK_ALIGNMENT);
 	const u32 block_flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
 	DkMemBlock block = AcquireMemBlock(block_size, block_flags);
-	if (!block)
-		pxFailRel("DK3D: failed to allocate frame stream memory.");
-	m_frames[m_frame_index].retired_memblocks.push_back({block, block_size, block_flags});
+	if (block)
+		m_frames[m_frame_index].retired_memblocks.push_back({block, block_size, block_flags});
 	return block;
 }
 
@@ -1040,7 +1044,12 @@ void* GSDeviceDK::ReserveStreamMemory(DkMemBlock& block, u32& offset, u32 size, 
 	if (size > dkMemBlockGetSize(block) - offset)
 	{
 		// Earlier commands keep referencing the old block until this frame's fence completes.
-		block = AllocateFrameMemory(std::max(size, capacity));
+		if (DkMemBlock next = AllocateFrameMemory(std::max(size, capacity)))
+			block = next;
+		else if (size > dkMemBlockGetSize(block))
+			return nullptr;
+		else // The GPU has run them all by now (CreateMemBlock): the old block starts over.
+			m_hw_uniforms_valid = false;
 		offset = 0;
 	}
 	void* const cpu_addr = static_cast<u8*>(dkMemBlockGetCpuAddr(block)) + offset;
@@ -1054,6 +1063,7 @@ DkGpuAddr GSDeviceDK::StreamVertices(const void* data, u32 size)
 	DkGpuAddr addr;
 	void* dst = ReserveStreamMemory(m_vertex_memblock, m_vertex_offset, size, alignof(GSVertex),
 		VERTEX_BUFFER_SIZE, &addr);
+	pxAssertRel(dst, "DK3D: no memory for vertices.");
 	std::memcpy(dst, data, size);
 	return addr;
 }
@@ -1062,6 +1072,7 @@ DkGpuAddr GSDeviceDK::StreamIndices(const void* data, u32 size)
 {
 	DkGpuAddr addr;
 	void* dst = ReserveStreamMemory(m_index_memblock, m_index_offset, size, sizeof(u32), INDEX_BUFFER_SIZE, &addr);
+	pxAssertRel(dst, "DK3D: no memory for indices.");
 	std::memcpy(dst, data, size);
 	return addr;
 }
@@ -1071,6 +1082,7 @@ DkGpuAddr GSDeviceDK::StreamUniform(const void* data, u32 size)
 	DkGpuAddr addr;
 	void* dst = ReserveStreamMemory(m_uniform_memblock, m_uniform_offset, AlignUp(size, DK_UNIFORM_BUF_ALIGNMENT),
 		DK_UNIFORM_BUF_ALIGNMENT, UNIFORM_BUFFER_SIZE, &addr);
+	pxAssertRel(dst, "DK3D: no memory for uniforms.");
 	std::memcpy(dst, data, size);
 	return addr;
 }
@@ -1102,7 +1114,9 @@ void GSDeviceDK::ReserveImageDescriptors(u32 count)
 	if (m_next_image_slot + count <= NUM_IMAGE_DESCRIPTORS)
 		return;
 
-	m_descriptor_memblock = AllocateFrameMemory(NUM_IMAGE_DESCRIPTORS * sizeof(DkImageDescriptor));
+	// (without memory the old block starts over, as in ReserveStreamMemory)
+	if (DkMemBlock next = AllocateFrameMemory(NUM_IMAGE_DESCRIPTORS * sizeof(DkImageDescriptor)))
+		m_descriptor_memblock = next;
 	m_image_descriptor_set = dkMemBlockGetGpuAddr(m_descriptor_memblock);
 	m_next_image_slot = 0;
 	m_hw_tex_valid = false;
@@ -1296,7 +1310,7 @@ bool GSDeviceDK::LoadShaders()
 	DkMemBlockMaker memblock_maker;
 	dkMemBlockMakerDefaults(&memblock_maker, m_device, CODE_MEMSIZE);
 	memblock_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code;
-	m_code_memblock = dkMemBlockCreate(&memblock_maker);
+	m_code_memblock = dkMemBlockTryCreate(&memblock_maker);
 	if (!m_code_memblock)
 		return false;
 
@@ -1488,10 +1502,7 @@ bool GSDeviceDK::CreateSwapchain()
 	fb_size = (fb_size + fb_align - 1) & ~(fb_align - 1);
 	m_framebuffer_size = fb_size;
 
-	DkMemBlockMaker memblock_maker;
-	dkMemBlockMakerDefaults(&memblock_maker, m_device, NUM_FRAMEBUFFERS * fb_size);
-	memblock_maker.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
-	m_fb_memblock = dkMemBlockCreate(&memblock_maker);
+	m_fb_memblock = CreateMemBlock(NUM_FRAMEBUFFERS * fb_size, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image);
 	if (!m_fb_memblock)
 		return false;
 
@@ -1653,6 +1664,64 @@ void GSDeviceDK::DestroyDeviceObjects()
 	}
 }
 
+DkMemBlock GSDeviceDK::CreateMemBlock(u32 size, u32 flags, bool can_submit)
+{
+	DkMemBlockMaker memblock_maker;
+	dkMemBlockMakerDefaults(&memblock_maker, m_device, size);
+	memblock_maker.flags = flags;
+	DkMemBlock block = dkMemBlockTryCreate(&memblock_maker);
+	if (!block && m_queue)
+	{
+		FreeUnusedMemory(can_submit);
+		block = dkMemBlockTryCreate(&memblock_maker);
+	}
+	return block;
+}
+
+void GSDeviceDK::FreeUnusedMemory(bool can_submit)
+{
+	if (m_frame_active && can_submit)
+		SubmitAndWait();
+	else
+		WaitForSubmission(m_submitted_serial);
+
+	for (u32 i = 0; i < NUM_FRAMES_IN_FLIGHT; i++)
+	{
+		const bool recording = m_frame_active && i == m_frame_index;
+		if (recording && !can_submit)
+			continue;
+
+		FrameContext& ctx = m_frames[i];
+		if (!recording)
+		{
+			for (DkMemBlock block : ctx.extra_cmdbuf_memblocks)
+				dkMemBlockDestroy(block);
+			ctx.extra_cmdbuf_memblocks.clear();
+		}
+		// (AllocateFrameMemory's blocks are in the list from the start, and the current frame still uses them)
+		std::erase_if(ctx.retired_memblocks, [recording](const PooledMemBlock& block) {
+			if (recording && !(block.flags & DkMemBlockFlags_Image))
+				return false;
+			dkMemBlockDestroy(block.block);
+			return true;
+		});
+		for (const TextureRange& range : ctx.retired_texture_ranges)
+			FreeTextureRange(range);
+		ctx.retired_texture_ranges.clear();
+	}
+
+	for (const PooledMemBlock& pooled : m_memblock_pool)
+		dkMemBlockDestroy(pooled.block);
+	m_memblock_pool.clear();
+	m_memblock_pool_bytes = 0;
+	std::erase_if(m_texture_chunks, [](const TextureChunk& chunk) {
+		if (chunk.free_bytes != TEXTURE_CHUNK_SIZE)
+			return false;
+		dkMemBlockDestroy(chunk.block);
+		return true;
+	});
+}
+
 DkMemBlock GSDeviceDK::AcquireMemBlock(u32 size, u32 flags)
 {
 	for (size_t i = 0; i < m_memblock_pool.size(); i++)
@@ -1668,10 +1737,7 @@ DkMemBlock GSDeviceDK::AcquireMemBlock(u32 size, u32 flags)
 		}
 	}
 
-	DkMemBlockMaker memblock_maker;
-	dkMemBlockMakerDefaults(&memblock_maker, m_device, size);
-	memblock_maker.flags = flags;
-	return dkMemBlockCreate(&memblock_maker);
+	return CreateMemBlock(size, flags);
 }
 
 void GSDeviceDK::ReleaseMemBlock(DkMemBlock block, u32 size, u32 flags)
@@ -1733,18 +1799,21 @@ DkMemBlock GSDeviceDK::AcquireTextureMemory(u32 size, u32* offset)
 		return false;
 	};
 
-	for (TextureChunk& chunk : m_texture_chunks)
-	{
-		if (take(chunk))
-			return chunk.block;
-	}
-
-	DkMemBlockMaker memblock_maker;
-	dkMemBlockMakerDefaults(&memblock_maker, m_device, TEXTURE_CHUNK_SIZE);
-	memblock_maker.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
-	const DkMemBlock block = dkMemBlockCreate(&memblock_maker);
-	if (!block)
+	const auto take_from_any = [this, &take]() -> DkMemBlock {
+		for (TextureChunk& chunk : m_texture_chunks)
+		{
+			if (take(chunk))
+				return chunk.block;
+		}
 		return nullptr;
+	};
+
+	if (const DkMemBlock chunk = take_from_any())
+		return chunk;
+
+	const DkMemBlock block = CreateMemBlock(TEXTURE_CHUNK_SIZE, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image);
+	if (!block)
+		return take_from_any(); // (it freed what was dropped)
 
 	m_texture_chunks.push_back({block, TEXTURE_CHUNK_SIZE, {{0, TEXTURE_CHUNK_SIZE}}});
 	take(m_texture_chunks.back());
@@ -2245,8 +2314,8 @@ void GSDeviceDK::UpdateFrameGeneration()
 		Deko3DLSFG::Services services;
 		services.device = m_device;
 		services.scratchPerWarp = LSFG_SCRATCH_PER_WARP;
-		services.allocate = [device = m_device](uint32_t bytes, uint32_t flags, const char*) {
-			return dk::UniqueMemBlock{dk::MemBlockMaker{device, AlignUp(bytes, DK_MEMBLOCK_ALIGNMENT)}.setFlags(flags).create()};
+		services.allocate = [this](uint32_t bytes, uint32_t flags, const char*) {
+			return dk::UniqueMemBlock{dk::MemBlock{CreateMemBlock(AlignUp(bytes, DK_MEMBLOCK_ALIGNMENT), flags)}};
 		};
 		// (the generator is only destroyed once the queue is idle)
 		services.retire = [](dk::UniqueMemBlock) {};
@@ -2472,10 +2541,7 @@ bool GSDeviceDK::OpenGuestScreen(void* window)
 	const u32 align = dkImageLayoutGetAlignment(&layout);
 	const u32 size = (static_cast<u32>(dkImageLayoutGetSize(&layout)) + align - 1) & ~(align - 1);
 
-	DkMemBlockMaker memblock_maker;
-	dkMemBlockMakerDefaults(&memblock_maker, m_device, NUM_GUEST_FRAMEBUFFERS * size);
-	memblock_maker.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
-	m_guest_memblock = dkMemBlockCreate(&memblock_maker);
+	m_guest_memblock = CreateMemBlock(NUM_GUEST_FRAMEBUFFERS * size, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image);
 	if (!m_guest_memblock)
 		return false;
 	const DkImage* images[NUM_GUEST_FRAMEBUFFERS];
@@ -2668,8 +2734,12 @@ void GSDeviceDK::ReadbackTexture(GSTextureDK* src, const GSVector4i& rect, u32 s
 
 void GSDeviceDK::FlushReadback()
 {
-	if (!m_readback_pending)
-		return;
+	if (m_readback_pending)
+		SubmitAndWait();
+}
+
+void GSDeviceDK::SubmitAndWait()
+{
 	m_readback_pending = false;
 
 	BeginFrameIfNeeded();
@@ -2747,6 +2817,11 @@ bool GSDeviceDK::UploadToImage(GSTextureDK* dst_tex, const DkImageView& view, co
 	DkGpuAddr src_addr;
 	u8* const dst = static_cast<u8*>(ReserveStreamMemory(m_staging_memblock, m_staging_offset, upload_size,
 		STAGING_ALIGNMENT, STAGING_BUFFER_SIZE, &src_addr));
+	if (!dst)
+	{
+		Console.Error("DK3D: no memory for the upload of a texture (%u bytes).", upload_size);
+		return false;
+	}
 
 	const u8* const src = static_cast<const u8*>(data);
 	const u32 copy_bytes = std::min<u32>(upload_pitch, src_pitch);

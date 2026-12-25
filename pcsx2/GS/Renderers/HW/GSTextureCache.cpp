@@ -7743,6 +7743,8 @@ GSTextureCache::Source* GSTextureCache::CreateSource(const GIFRegTEX0& TEX0, con
 					if (!GSConfig.UserHacks_NativePaletteDraw && dst->GetScale() > 1.0f)
 					{
 						GSTexture* tmpTex = g_gs_device->FetchSurface(dst->m_texture->GetUsage(), dst->m_unscaled_size, 1, dst->m_texture->GetFormat(), false, PreferReusedLabelledTexture());
+						if (!tmpTex) [[unlikely]]
+							return fail();
 
 						const GSVector4 dRect = GSVector4(GSVector4i::loadh(dst->m_unscaled_size));
 
@@ -8231,6 +8233,8 @@ GSTextureCache::Source* GSTextureCache::CreateMergedSource(GIFRegTEX0 TEX0, GIFR
 	if (!dtex) [[unlikely]]
 	{
 		Console.Error("Failed to allocate %dx%d merged dest texture", scaled_width, scaled_height);
+		if (lmtex)
+			g_gs_device->Recycle(lmtex);
 		return nullptr;
 	}
 	DevCon.Warning("Merged %d", m_source_memory_usage);

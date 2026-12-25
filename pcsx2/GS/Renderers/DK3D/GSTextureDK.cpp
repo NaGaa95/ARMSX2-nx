@@ -83,11 +83,15 @@ std::unique_ptr<GSTextureDK> GSTextureDK::Create(DkDevice device, GSDeviceDK* de
 	constexpr u32 block_flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
 
 	// A compressed image is remapped on big pages (its alignment), so it keeps a block of its own.
-	const bool shared_block =
-		image_align <= DK_MEMBLOCK_ALIGNMENT && block_size <= GSDeviceDK::MAX_SHARED_TEXTURE_SIZE;
+	bool shared_block = image_align <= DK_MEMBLOCK_ALIGNMENT && block_size <= GSDeviceDK::MAX_SHARED_TEXTURE_SIZE;
 	u32 block_offset = 0;
-	DkMemBlock memblock = shared_block ? device_dk->AcquireTextureMemory(block_size, &block_offset) :
-										 device_dk->AcquireMemBlock(block_size, block_flags);
+	DkMemBlock memblock = shared_block ? device_dk->AcquireTextureMemory(block_size, &block_offset) : nullptr;
+	if (!memblock)
+	{
+		// (a small one too when there is no memory for another large block)
+		shared_block = false;
+		memblock = device_dk->AcquireMemBlock(block_size, block_flags);
+	}
 	if (!memblock)
 	{
 		Console.Error("DK3D: failed to allocate %u bytes for a %dx%d texture.", block_size, width, height);

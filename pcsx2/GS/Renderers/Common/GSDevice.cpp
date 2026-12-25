@@ -1495,6 +1495,9 @@ void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffse
 	offset = GSConfig.DisableInterlaceOffset ? 0.0f : offset;
 
 	auto do_interlace = [this, top_pad, line_rows, line_origin](GSTexture* sTex, GSTexture* dTex, ShaderInterlace shader, Filter filter, float yoffset, int bufIdx) {
+		if (!sTex || !dTex)
+			return;
+
 		const GSVector2i ds_i = dTex->GetSize();
 		const GSVector2 ds = GSVector2(static_cast<float>(ds_i.x), static_cast<float>(ds_i.y));
 
@@ -1561,6 +1564,10 @@ void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffse
 			m_current = m_merge;
 			break;
 	}
+
+	// No memory for the target: the picture as it was merged.
+	if (!m_current)
+		m_current = m_merge;
 }
 
 void GSDevice::FXAA()

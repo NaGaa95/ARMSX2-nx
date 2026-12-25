@@ -267,12 +267,15 @@ void GSRendererHW::VSync(u32 field, bool registers_written, bool idle_frame)
 	}
 
 #ifdef __SWITCH__
-	// GPU memory comes out of the ~3 GiB application heap, and running out makes
-	// dkMemBlockCreate svcBreak instead of failing gracefully. Targets are kept: they are the
-	// live working set and IncAge retires them. RemoveAll recycles into the pool, so the
-	// pool must be purged after it.
+	// GPU memory comes out of the application heap (~3 GiB, ~9 GiB on the Switch 2), which the rest of the emulator
+	// needs too. Targets are kept: they are the live working set and IncAge retires them. RemoveAll recycles into the
+	// pool, so the pool must be purged after it.
 	{
+#ifdef __SWITCH2__
+		static constexpr u64 SWITCH_TC_VRAM_CAP = 3ull * 1024 * 1024 * 1024;
+#else
 		static constexpr u64 SWITCH_TC_VRAM_CAP = 768 * 1024 * 1024;
+#endif
 
 		const auto vram_usage = []() {
 			return g_texture_cache->GetTargetMemoryUsage() + g_texture_cache->GetSourceMemoryUsage() +
@@ -284,6 +287,7 @@ void GSRendererHW::VSync(u32 field, bool registers_written, bool idle_frame)
 			g_gs_device->PurgePool();
 			if (vram_usage() > SWITCH_TC_VRAM_CAP)
 			{
+				DropAllDeferredScratchCopies();
 				g_texture_cache->RemoveAll(true, false, true);
 				g_gs_device->PurgePool();
 			}

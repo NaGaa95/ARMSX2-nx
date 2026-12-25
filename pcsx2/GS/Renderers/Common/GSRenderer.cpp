@@ -465,6 +465,8 @@ bool GSRenderer::Merge(int field)
 
 	const u32 c = (m_regs->BGCOLOR.U32[0] & 0x00FFFFFFu) | (m_regs->PMODE.ALP << 24);
 	g_gs_device->Merge(tex, src_gs_read, dst, top_band, fs, m_regs->PMODE, m_regs->EXTBUF, c);
+	if (!g_gs_device->GetCurrent())
+		return false;
 
 	// Show the detector this field, offset and all. It is told which offset was applied so it can
 	// take it back out and measure what the GAME did between fields. Costs nothing once decided.

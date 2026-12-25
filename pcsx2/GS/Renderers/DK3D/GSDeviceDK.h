@@ -84,12 +84,12 @@ public:
 	// Record a mip-chain downsample into the current frame command buffer
 	void GenerateImageMipmaps(GSTextureDK* tex, DkImage* image, int width, int height, int levels);
 
-	// Pool equivalent DkMemBlocks instead of redoing them every texture
+	// Pool equivalent DkMemBlocks instead of redoing them every texture. Null without enough memory.
 	DkMemBlock AcquireMemBlock(u32 size, u32 flags);
 	void ReleaseMemBlock(DkMemBlock block, u32 size, u32 flags);
 
 	// Small uncompressed textures share large blocks. The GPU driver has a fixed amount of memory to track blocks in,
-	// and deko3d aborts once textures with a block each use it up.
+	// which textures with a block each would use up.
 	static constexpr u32 TEXTURE_CHUNK_SIZE = 8 * 1024 * 1024;
 	static constexpr u32 MAX_SHARED_TEXTURE_SIZE = 1024 * 1024;
 	DkMemBlock AcquireTextureMemory(u32 size, u32* offset);
@@ -421,6 +421,13 @@ private:
 
 	DkImageView m_swapchain_view{};
 	bool m_frame_active = false;
+
+	// Null without enough memory, where dkMemBlockCreate would stop the program. It tries again after FreeUnusedMemory.
+	DkMemBlock CreateMemBlock(u32 size, u32 flags, bool can_submit = true);
+	// Waits for the GPU and frees the pool and all that was dropped. What the current frame dropped needs can_submit.
+	void FreeUnusedMemory(bool can_submit);
+	// Runs what is recorded so far. The frame goes on in the same command buffer, with the same GPU state.
+	void SubmitAndWait();
 
 	// Bumped by every image-invalidating barrier.
 	u64 m_gpu_write_gen = 1;
