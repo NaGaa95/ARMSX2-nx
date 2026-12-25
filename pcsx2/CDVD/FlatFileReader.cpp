@@ -26,6 +26,10 @@ bool FlatFileReader::Open2(std::string filename, Error* error)
 	m_filename = std::move(filename);
 	if (!(m_file = FileSystem::OpenCFile(m_filename.c_str(), "rb", error)))
 		return false;
+#ifdef __SWITCH__
+	// (newlib reads the last 1 KiB of every chunk on its own, through its buffer)
+	std::setvbuf(m_file, nullptr, _IONBF, 0);
+#endif
 
 	const s64 filesize = FileSystem::FSize64(m_file);
 	if (filesize <= 0)

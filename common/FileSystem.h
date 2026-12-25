@@ -41,6 +41,8 @@ enum FILESYSTEM_FIND_FLAGS
 	FILESYSTEM_FIND_FILES = (1 << 4),
 	FILESYSTEM_FIND_KEEP_ARRAY = (1 << 5),
 	FILESYSTEM_FIND_SORT_BY_NAME = (1 << 6),
+	// The caller uses neither the size nor the times, which may be 0 then.
+	FILESYSTEM_FIND_NAMES_ONLY = (1 << 7),
 };
 
 struct FILESYSTEM_STAT_DATA

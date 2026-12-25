@@ -48,6 +48,9 @@ private:
 	u64 m_totalSize = 0;
 	// The actual source cso file handle.
 	std::FILE* m_src = nullptr;
+#ifdef __SWITCH__
+	FileBlockReader m_reader;
+#endif
 	std::unique_ptr<u8[]> m_file_cache;
 	size_t m_file_cache_size = 0;
 	z_stream m_z_stream = {};

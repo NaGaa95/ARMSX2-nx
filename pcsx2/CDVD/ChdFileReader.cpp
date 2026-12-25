@@ -36,6 +36,10 @@ private:
 	std::unique_ptr<u8[]> m_file_cache;
 	s64 m_file_cache_size;
 	s64 m_file_cache_pos;
+#ifdef __SWITCH__
+	FileBlockReader m_reader;
+	s64 m_read_pos = 0;
+#endif
 
 public:
 	ChdCoreFileWrapper(std::FILE* file, ChdCoreFileWrapper* parent)
@@ -156,8 +160,14 @@ private:
 			std::memcpy(buffer, &fileWrapper->m_file_cache[fileWrapper->m_file_cache_pos], size);
 			return elmCount;
 		}
+#ifdef __SWITCH__
+		const size_t read = fileWrapper->m_reader.Read(fileWrapper->m_file, fileWrapper->m_read_pos, buffer, elmSize * elmCount);
+		fileWrapper->m_read_pos += read;
+		return read / elmSize;
+#else
 		else
 			return std::fread(buffer, elmSize, elmCount, fileWrapper->m_file);
+#endif
 	}
 
 	static int FClose(core_file* file)
@@ -189,8 +199,16 @@ private:
 
 			return 0;
 		}
+#ifdef __SWITCH__
+		// (libchdr seeks to absolute offsets only)
+		if (whence != SEEK_SET)
+			return -1;
+		fileWrapper->m_read_pos = offset;
+		return 0;
+#else
 		else
 			return FileSystem::FSeek64(fileWrapper->m_file, offset, whence);
+#endif
 	}
 };
 

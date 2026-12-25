@@ -244,6 +244,10 @@ _zip_stdio_op_open(zip_source_file_context_t *ctx) {
         zip_error_set(&ctx->error, ZIP_ER_OPEN, errno);
         return false;
     }
+#ifdef __SWITCH__
+    /* newlib refills its buffer of 1 KiB with a request to the SD card each time */
+    setvbuf((FILE *)ctx->f, NULL, _IOFBF, 64 * 1024);
+#endif
     return true;
 }
 

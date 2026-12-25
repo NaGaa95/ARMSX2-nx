@@ -21,6 +21,7 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <memory>
 #include <utility>
 
 #include "Config.h"
@@ -353,6 +354,82 @@ static bool IsConquestCard(std::FILE* fp)
 		std::memcmp(head, header, sizeof(head)) == 0;
 }
 
+#ifdef __SWITCH__
+// The parts of a card's file that were read last, in blocks of 16 KiB. The console reads a card by 512 bytes and less, and
+// each read of the file is a request to the file system service. Writes go to the file first, at once, and then here.
+class CardBlocks
+{
+public:
+	bool Read(std::FILE* fp, u32 adr, void* dst, size_t size)
+	{
+		for (size_t done = 0; done < size;)
+		{
+			const u32 position = adr + static_cast<u32>(done);
+			const Block* const block = Get(fp, position / BLOCK_SIZE);
+			const size_t start = position % BLOCK_SIZE;
+			if (!block || start >= block->size)
+				return false;
+			const size_t count = std::min(size - done, block->size - start);
+			std::memcpy(static_cast<u8*>(dst) + done, block->data.get() + start, count);
+			done += count;
+		}
+		return true;
+	}
+
+	void Update(u32 adr, const void* src, size_t size)
+	{
+		for (Block& block : m_blocks)
+		{
+			const u64 block_adr = static_cast<u64>(block.index) * BLOCK_SIZE;
+			const u64 start = std::max<u64>(adr, block_adr);
+			const u64 end = std::min<u64>(static_cast<u64>(adr) + size, block_adr + block.size);
+			if (start < end)
+				std::memcpy(block.data.get() + (start - block_adr), static_cast<const u8*>(src) + (start - adr), end - start);
+		}
+	}
+
+	void Clear() { m_blocks = {}; }
+
+private:
+	static constexpr u32 BLOCK_SIZE = 16 * 1024;
+
+	struct Block
+	{
+		std::unique_ptr<u8[]> data;
+		u32 index = 0;
+		size_t size = 0; // 0: not in use
+		u64 last_used = 0;
+	};
+
+	const Block* Get(std::FILE* fp, u32 index)
+	{
+		Block* oldest = &m_blocks[0];
+		for (Block& block : m_blocks)
+		{
+			if (block.size != 0 && block.index == index)
+			{
+				block.last_used = ++m_uses;
+				return &block;
+			}
+			if (block.last_used < oldest->last_used)
+				oldest = &block;
+		}
+
+		if (!oldest->data)
+			oldest->data = std::make_unique_for_overwrite<u8[]>(BLOCK_SIZE);
+		oldest->index = index;
+		oldest->size = (FileSystem::FSeek64(fp, static_cast<s64>(index) * BLOCK_SIZE, SEEK_SET) == 0) ?
+						   std::fread(oldest->data.get(), 1, BLOCK_SIZE, fp) :
+						   0;
+		oldest->last_used = (oldest->size != 0) ? ++m_uses : 0;
+		return (oldest->size != 0) ? oldest : nullptr;
+	}
+
+	std::array<Block, 8> m_blocks;
+	u64 m_uses = 0;
+};
+#endif
+
 // --------------------------------------------------------------------------------------
 //  FileMemoryCard
 // --------------------------------------------------------------------------------------
@@ -362,6 +439,9 @@ class FileMemoryCard
 {
 protected:
 	std::FILE* m_file[8] = {};
+#ifdef __SWITCH__
+	CardBlocks m_blocks[8];
+#endif
 	s64 m_fileSize[8] = {};
 	std::string m_filenames[8] = {};
 	std::vector<u8> m_currentdata;
@@ -400,6 +480,8 @@ public:
 
 protected:
 	std::FILE* OpenRawCard(int slot, const std::string& card);
+	bool ReadFile(uint slot, void* dst, u32 adr, size_t size);
+	bool WriteFile(uint slot, const void* src, u32 adr, size_t size);
 	bool Seek(std::FILE* f, u32 adr);
 	bool Create(const char* mcdFile, uint sizeInMB);
 };
@@ -543,6 +625,10 @@ void FileMemoryCard::Open()
 		}
 		else // Load checksum
 		{
+#ifdef __SWITCH__
+			// (m_blocks is the buffer)
+			std::setvbuf(m_file[slot], nullptr, _IONBF, 0);
+#endif
 			m_fileSize[slot] = FileSystem::FSize64(m_file[slot]);
 
 			Console.WriteLnFmt(Color_Green, "McdSlot {} [File]: {} [{} MB, {}]", slot, Path::GetFileName(fname),
@@ -704,7 +790,31 @@ void FileMemoryCard::Close()
 
 		m_filenames[slot] = {};
 		m_fileSize[slot] = -1;
+#ifdef __SWITCH__
+		m_blocks[slot].Clear();
+#endif
 	}
+}
+
+bool FileMemoryCard::ReadFile(uint slot, void* dst, u32 adr, size_t size)
+{
+#ifdef __SWITCH__
+	return m_blocks[slot].Read(m_file[slot], adr, dst, size);
+#else
+	return Seek(m_file[slot], adr) && std::fread(dst, size, 1, m_file[slot]) == 1;
+#endif
+}
+
+bool FileMemoryCard::WriteFile(uint slot, const void* src, u32 adr, size_t size)
+{
+	const bool written = Seek(m_file[slot], adr) && std::fwrite(src, size, 1, m_file[slot]) == 1;
+#ifdef __SWITCH__
+	if (written)
+		m_blocks[slot].Update(adr, src, size);
+	else
+		m_blocks[slot].Clear();
+#endif
+	return written;
 }
 
 // Returns FALSE if the seek failed (is outside the bounds of the file).
@@ -723,6 +833,9 @@ bool FileMemoryCard::Create(const char* mcdFile, uint sizeInMB)
 	auto fp = FileSystem::OpenManagedCFile(mcdFile, "wb");
 	if (!fp)
 		return false;
+#ifdef __SWITCH__
+	std::setvbuf(fp.get(), nullptr, _IOFBF, 1024 * 1024);
+#endif
 
 	u8 buf[MC2_ERASE_SIZE];
 	std::memset(buf, 0xff, sizeof(buf));
@@ -770,9 +883,7 @@ s32 FileMemoryCard::Read(uint slot, u8* dest, u32 adr, int size)
 		memset(dest, 0, size);
 		return 1;
 	}
-	if (!Seek(mcfp, adr))
-		return 0;
-	return std::fread(dest, size, 1, mcfp) == 1;
+	return ReadFile(slot, dest, adr, size);
 }
 
 s32 FileMemoryCard::Save(uint slot, const u8* src, u32 adr, int size)
@@ -794,8 +905,6 @@ s32 FileMemoryCard::Save(uint slot, const u8* src, u32 adr, int size)
 	}
 	else
 	{
-		if (!Seek(mcfp, adr))
-			return 0;
 		if (static_cast<int>(m_currentdata.size()) < size)
 			m_currentdata.resize(size);
 
@@ -804,7 +913,7 @@ s32 FileMemoryCard::Save(uint slot, const u8* src, u32 adr, int size)
 		// possibly unrelated write had left in the buffer, then wrote the result to the card --
 		// corrupting a sector the console never asked to change. Refusing the write leaves the
 		// sector as it was, which the console can retry.
-		if (std::fread(m_currentdata.data(), size, 1, mcfp) != 1)
+		if (!ReadFile(slot, m_currentdata.data(), adr, size))
 		{
 			Host::ReportErrorAsync("Memory Card Read Failed", "Error reading memory card.");
 			return 0;
@@ -835,10 +944,7 @@ s32 FileMemoryCard::Save(uint slot, const u8* src, u32 adr, int size)
 		}
 	}
 
-	if (!Seek(mcfp, adr))
-		return 0;
-
-	if (std::fwrite(m_currentdata.data(), size, 1, mcfp) == 1)
+	if (WriteFile(slot, m_currentdata.data(), adr, size))
 	{
 		// Get the sector out of the stdio buffer now. Nothing else in this path flushes, so
 		// the last write of a save sequence would otherwise sit in the buffer until the next
@@ -874,12 +980,9 @@ s32 FileMemoryCard::EraseBlock(uint slot, u32 adr)
 		return 1;
 	}
 
-	if (!Seek(mcfp, adr))
-		return 0;
-
 	u8 buf[MC2_ERASE_SIZE];
 	std::memset(buf, 0xff, sizeof(buf));
-	return std::fwrite(buf, sizeof(buf), 1, mcfp) == 1;
+	return WriteFile(slot, buf, adr, sizeof(buf));
 }
 
 u64 FileMemoryCard::GetCRC(uint slot)

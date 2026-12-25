@@ -513,7 +513,9 @@ namespace
 
 		FileSystem::FindResultsArray files;
 		FileSystem::FindFiles(picker.path.c_str(), "*",
-			FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_RELATIVE_PATHS | FILESYSTEM_FIND_SORT_BY_NAME, &files);
+			FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_RELATIVE_PATHS | FILESYSTEM_FIND_SORT_BY_NAME |
+				FILESYSTEM_FIND_NAMES_ONLY,
+			&files);
 		for (const auto& entry : files)
 		{
 			if (entry.Attributes & FILESYSTEM_FILE_ATTRIBUTE_DIRECTORY)

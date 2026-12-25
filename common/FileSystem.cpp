@@ -2496,6 +2496,19 @@ static u32 RecursiveFindFiles(const char* OriginPath, const char* ParentPath, co
 		outData.Attributes = 0;
 
 		struct stat sDir;
+#ifdef __SWITCH__
+		// The listing has the type. A stat is five requests to the file system service: only for a result whose size or
+		// times are used.
+		const bool is_match = hasWildCards ? (wildCardMatchAll || StringUtil::WildcardMatch(pDirEnt->d_name, Pattern)) :
+			(std::strcmp(pDirEnt->d_name, Pattern) == 0);
+		const u32 wanted_type = (pDirEnt->d_type == DT_DIR) ? FILESYSTEM_FIND_FOLDERS : FILESYSTEM_FIND_FILES;
+		if (pDirEnt->d_type != DT_UNKNOWN && (!is_match || !(Flags & wanted_type) || (Flags & FILESYSTEM_FIND_NAMES_ONLY)))
+		{
+			sDir = {};
+			sDir.st_mode = DTTOIF(pDirEnt->d_type);
+		}
+		else
+#endif
 		if (stat(full_path.c_str(), &sDir) < 0)
 			continue;
 

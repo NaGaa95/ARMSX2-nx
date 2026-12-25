@@ -27,6 +27,24 @@ namespace CDVDPrecache
 		u64 progress_total, Error* error);
 } // namespace CDVDPrecache
 
+#ifdef __SWITCH__
+/// Reads parts of a file out of 64 KiB blocks of it. newlib's own buffer is 1 KiB, and each time it is filled is a request
+/// to the file system service.
+class FileBlockReader
+{
+public:
+	/// Returns the bytes read: fewer than size at the end of the file or after an error.
+	size_t Read(std::FILE* fp, u64 offset, void* dst, size_t size);
+
+private:
+	static constexpr size_t BLOCK_SIZE = 64 * 1024;
+
+	std::unique_ptr<u8[]> m_block;
+	u64 m_block_offset = 0;
+	size_t m_block_size = 0;
+};
+#endif
+
 /// A file reader for use with compressed formats
 /// Calls decompression code on a separate thread to make a synchronous decompression API async
 class ThreadedFileReader

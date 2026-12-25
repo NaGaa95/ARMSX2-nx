@@ -370,6 +370,36 @@ std::unique_ptr<u8[]> CDVDPrecache::ReadFile(std::FILE* fp, u64 size, ProgressCa
 	return buffer;
 }
 
+#ifdef __SWITCH__
+size_t FileBlockReader::Read(std::FILE* fp, u64 offset, void* dst, size_t size)
+{
+	if (!m_block)
+	{
+		m_block = std::make_unique_for_overwrite<u8[]>(BLOCK_SIZE);
+		std::setvbuf(fp, nullptr, _IONBF, 0);
+	}
+
+	size_t done = 0;
+	while (done < size)
+	{
+		const u64 position = offset + done;
+		if (position < m_block_offset || position >= m_block_offset + m_block_size)
+		{
+			m_block_offset = position;
+			m_block_size = (FileSystem::FSeek64(fp, position, SEEK_SET) == 0) ? std::fread(m_block.get(), 1, BLOCK_SIZE, fp) : 0;
+			if (m_block_size == 0)
+				break;
+		}
+
+		const size_t start = static_cast<size_t>(position - m_block_offset);
+		const size_t count = std::min(size - done, m_block_size - start);
+		std::memcpy(static_cast<u8*>(dst) + done, m_block.get() + start, count);
+		done += count;
+	}
+	return done;
+}
+#endif
+
 bool ThreadedFileReader::Open(std::string filename, Error* error)
 {
 	CancelAndWaitUntilStopped();

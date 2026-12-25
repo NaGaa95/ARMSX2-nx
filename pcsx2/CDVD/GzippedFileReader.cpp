@@ -188,6 +188,10 @@ bool GzippedFileReader::Open2(std::string filename, Error* error)
 		Close();
 		return false;
 	}
+#ifdef __SWITCH__
+	// (newlib reads the last 1 KiB of every block on its own, through its buffer)
+	std::setvbuf(m_src, nullptr, _IONBF, 0);
+#endif
 
 	return true;
 }

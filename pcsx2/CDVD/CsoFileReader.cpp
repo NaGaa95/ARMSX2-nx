@@ -198,6 +198,9 @@ void CsoFileReader::Close2()
 		fclose(m_src);
 		m_src = nullptr;
 	}
+#ifdef __SWITCH__
+	m_reader = {};
+#endif
 	if (m_file_cache)
 		m_file_cache.reset();
 	if (!m_uselz4)
@@ -263,6 +266,9 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
 			return static_cast<int>(read_count);
 		}
 
+#ifdef __SWITCH__
+		return static_cast<int>(m_reader.Read(m_src, frameRawPos, dst, frameLength));
+#else
 		// Just read directly, easy.
 		if (FileSystem::FSeek64(m_src, frameRawPos, SEEK_SET) != 0)
 		{
@@ -271,6 +277,7 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
 			return 0;
 		}
 		return fread(dst, 1, frameLength, m_src);
+#endif
 	}
 	else
 	{
@@ -288,14 +295,18 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
 		}
 		else
 		{
+			readBuffer = m_readBuffer.get();
+#ifdef __SWITCH__
+			readRawBytes = static_cast<u32>(m_reader.Read(m_src, frameRawPos, readBuffer, frameRawSize));
+#else
 			if (FileSystem::FSeek64(m_src, frameRawPos, SEEK_SET) != 0)
 			{
 				if (IsNewFailure(chunkID))
 					Console.Error("Unable to seek to compressed CSO data.");
 				return 0;
 			}
-			readBuffer = m_readBuffer.get();
 			readRawBytes = fread(m_readBuffer.get(), 1, frameRawSize, m_src);
+#endif
 		}
 
 		bool success = false;

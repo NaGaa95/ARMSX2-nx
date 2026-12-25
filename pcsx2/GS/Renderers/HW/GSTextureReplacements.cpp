@@ -624,7 +624,7 @@ void GSTextureReplacements::GameChanged()
 /// If the given file exists in the given directory, but with a different case than the original file, write its path to `*output` and return true.
 static bool GetWrongCasePath(std::string* output, const char* dir, std::string_view file, FileSystem::FindResultsArray* reuseme)
 {
-	if (FileSystem::FindFiles(dir, "*", FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_HIDDEN_FILES, reuseme))
+	if (FileSystem::FindFiles(dir, "*", FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_HIDDEN_FILES | FILESYSTEM_FIND_NAMES_ONLY, reuseme))
 	{
 		for (const FILESYSTEM_FIND_DATA& fd : *reuseme)
 		{
@@ -694,7 +694,8 @@ void GSTextureReplacements::ReloadReplacementMap()
 			Host::OSD_WARNING_DURATION);
 	}
 
-	if (!FileSystem::FindFiles(replacement_dir.c_str(), "*", FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES | FILESYSTEM_FIND_RECURSIVE, &files))
+	if (!FileSystem::FindFiles(replacement_dir.c_str(), "*",
+			FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES | FILESYSTEM_FIND_RECURSIVE | FILESYSTEM_FIND_NAMES_ONLY, &files))
 		return;
 
 	std::string filename;

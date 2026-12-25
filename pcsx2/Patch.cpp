@@ -427,7 +427,7 @@ std::vector<std::string> Patch::FindPatchFilesOnDisk(const std::string_view seri
 	FileSystem::FindResultsArray files;
 	FileSystem::FindFiles(cheats ? EmuFolders::Cheats.c_str() : EmuFolders::Patches.c_str(),
 		GetPnachTemplate(serial, crc, true, true, all_crcs).c_str(),
-		FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES, &files);
+		FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES | FILESYSTEM_FIND_NAMES_ONLY, &files);
 
 	std::vector<std::string> ret;
 	ret.reserve(files.size());
@@ -437,8 +437,8 @@ std::vector<std::string> Patch::FindPatchFilesOnDisk(const std::string_view seri
 
 	// and patches without serials
 	FileSystem::FindFiles(cheats ? EmuFolders::Cheats.c_str() : EmuFolders::Patches.c_str(),
-		GetPnachTemplate(serial, crc, false, true, false).c_str(), FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES,
-		&files);
+		GetPnachTemplate(serial, crc, false, true, false).c_str(),
+		FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES | FILESYSTEM_FIND_NAMES_ONLY, &files);
 	ret.reserve(ret.size() + files.size());
 	for (FILESYSTEM_FIND_DATA& fd : files)
 		ret.push_back(std::move(fd.FileName));
