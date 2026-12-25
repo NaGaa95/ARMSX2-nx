@@ -195,7 +195,6 @@ SwitchLSFGFramePlan SwitchLSFGScheduler::Evaluate(
 		ResetTimingOnly();
 		m_wasActive = true;
 		plan.resetHistory = true;
-		plan.resetReason = resetSession ? "session" : speedChanged ? "speed" : "activate";
 	}
 
 	// Duplicate/repeated present without a new game frame: do not disturb cadence or history.
@@ -206,9 +205,6 @@ SwitchLSFGFramePlan SwitchLSFGScheduler::Evaluate(
 		return plan;
 	}
 
-	double rawIntervalSec = 0.0;
-	bool discontinuity = false;
-
 	if (!m_haveLastTimestamp)
 	{
 		m_haveLastTimestamp = true;
@@ -216,32 +212,14 @@ SwitchLSFGFramePlan SwitchLSFGScheduler::Evaluate(
 		m_historyFrames = 1;
 		plan.updateHistory = true;
 		plan.resetHistory = true;
-		if (!plan.resetReason)
-			plan.resetReason = "initial";
 		return plan;
 	}
 
-	rawIntervalSec = nowSec - m_lastRealSec;
+	const double rawIntervalSec = nowSec - m_lastRealSec;
 	m_lastRealSec = nowSec;
-	plan.rawIntervalMs = static_cast<float>(rawIntervalSec * 1000.0);
 
-	const char* discontReason = nullptr;
-	if (rawIntervalSec < kMinValidIntervalSec)
-	{
-		discontinuity = true;
-		discontReason = "short_dt";
-	}
-	else if (rawIntervalSec > kMaxValidIntervalSec)
-	{
-		discontinuity = true;
-		discontReason = "long_pause";
-	}
-	else if (m_smoothedIntervalSec > 0.0 && rawIntervalSec > m_smoothedIntervalSec * kDiscontinuityRatio)
-	{
-		discontinuity = true;
-		discontReason = "spike_high";
-	}
-
+	const bool discontinuity = rawIntervalSec < kMinValidIntervalSec || rawIntervalSec > kMaxValidIntervalSec ||
+		(m_smoothedIntervalSec > 0.0 && rawIntervalSec > m_smoothedIntervalSec * kDiscontinuityRatio);
 	if (discontinuity)
 	{
 		// Keep lastRealSec = nowSec so the next interval is measured cleanly from here.
@@ -256,7 +234,6 @@ SwitchLSFGFramePlan SwitchLSFGScheduler::Evaluate(
 		m_highRateVotes = 0;
 		m_lowRateVotes = 0;
 		plan.resetHistory = true;
-		plan.resetReason = discontReason;
 		plan.smoothedSourceFps = prevFps;
 		plan.updateHistory = true;
 		return plan;
@@ -320,11 +297,9 @@ SwitchLSFGFramePlan SwitchLSFGScheduler::Evaluate(
 	if (m_smoothedIntervalSec <= 0.0 || m_validIntervals < kWarmupIntervals || m_historyFrames < 2u)
 		return plan;
 
-	SwitchLSFGFramePlan sub = (m_config.mode == SwitchLSFGMode::Fixed)
+	return (m_config.mode == SwitchLSFGMode::Fixed)
 		? EvaluateFixed(nowSec, active, newRealFrame, rawIntervalSec, discontinuity)
 		: EvaluateAdaptive(nowSec, active, newRealFrame, rawIntervalSec, discontinuity);
-	sub.rawIntervalMs = plan.rawIntervalMs;
-	return sub;
 }
 
 SwitchLSFGFramePlan SwitchLSFGScheduler::EvaluateFixed(

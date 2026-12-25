@@ -23,5 +23,6 @@ void SwitchLSFG_AttachSwapchain(VkSwapchainKHR swapchain, VkExtent2D extent, con
 	bool compatible);
 void SwitchLSFG_DetachSwapchain(VkSwapchainKHR swapchain);
 
-// In place of vkQueuePresentKHR: true when it presented (result set), false to present normally.
-bool SwitchLSFG_Present(VkQueue queue, const VkPresentInfoKHR& present_info, VkResult& result);
+// In place of vkQueuePresentKHR: true when it presented (result set), false to present normally. new_picture: the game drew
+// a picture since the last present.
+bool SwitchLSFG_Present(VkQueue queue, const VkPresentInfoKHR& present_info, bool new_picture, VkResult& result);

@@ -48,65 +48,6 @@ namespace
 
 	SwitchLSFGScheduler s_scheduler;
 
-	// Lightweight 2-second telemetry window for Vulkan LSFG.
-	double s_log_window_sec = 0.0;
-	double s_log_last_reset_sec = 0.0;
-	uint32_t s_log_real = 0;
-	uint32_t s_log_gen = 0;
-	uint32_t s_log_counts[4] = {};
-	uint32_t s_log_resets = 0;
-	uint32_t s_log_hirate = 0;
-	float s_log_min_dt_ms = 9999.0f;
-	float s_log_max_dt_ms = 0.0f;
-	double s_log_present_ms_sum = 0.0;
-	double s_log_present_ms_max = 0.0;
-
-	void RecordVkTelemetry(double now_sec, const SwitchLSFGState& state, const SwitchLSFGFramePlan& plan,
-		uint32_t generated_presented, double present_ms)
-	{
-		if (s_log_window_sec == 0.0)
-			s_log_window_sec = now_sec;
-		++s_log_real;
-		s_log_gen += generated_presented;
-		s_log_counts[std::min(generated_presented, 3u)]++;
-		if (plan.rawIntervalMs > 0.0f)
-		{
-			s_log_min_dt_ms = std::min(s_log_min_dt_ms, plan.rawIntervalMs);
-			s_log_max_dt_ms = std::max(s_log_max_dt_ms, plan.rawIntervalMs);
-		}
-		if (plan.highRatePassthrough)
-			++s_log_hirate;
-		s_log_present_ms_sum += present_ms;
-		s_log_present_ms_max = std::max(s_log_present_ms_max, present_ms);
-
-		const double elapsed = now_sec - s_log_window_sec;
-		if (elapsed >= 2.0)
-		{
-			const double real_fps = static_cast<double>(s_log_real) / elapsed;
-			const double out_fps = static_cast<double>(s_log_real + s_log_gen) / elapsed;
-			const double avg_present_ms = s_log_present_ms_sum / static_cast<double>(std::max(1u, s_log_real));
-			INFO_LOG(
-				"LSFG [VK] {:.1f}s: mode={} real={} ({:.1f} fps, dt={:.1f}..{:.1f}ms) gen={} (c0={} c1={} c2={} c3={}) "
-				"out={:.1f} fps | resets={} hiRate={} | present={:.1f}ms (max={:.1f}ms)",
-				elapsed, state.mode == SwitchLSFGMode::Fixed ? "fixed" : "adaptive",
-				s_log_real, real_fps,
-				s_log_real ? s_log_min_dt_ms : 0.0f, s_log_max_dt_ms,
-				s_log_gen, s_log_counts[0], s_log_counts[1], s_log_counts[2], s_log_counts[3],
-				out_fps, s_log_resets, s_log_hirate, avg_present_ms, s_log_present_ms_max);
-			s_log_window_sec = now_sec;
-			s_log_real = 0;
-			s_log_gen = 0;
-			for (uint32_t& c : s_log_counts)
-				c = 0;
-			s_log_resets = 0;
-			s_log_hirate = 0;
-			s_log_min_dt_ms = 9999.0f;
-			s_log_max_dt_ms = 0.0f;
-			s_log_present_ms_sum = 0.0;
-			s_log_present_ms_max = 0.0;
-		}
-	}
-
 	void DestroyRuntime()
 	{
 		if (!s_runtime)
@@ -300,7 +241,7 @@ void SwitchLSFG_DetachSwapchain(VkSwapchainKHR swapchain)
 		ResetSwapchain();
 }
 
-bool SwitchLSFG_Present(VkQueue queue, const VkPresentInfoKHR& present_info, VkResult& result)
+bool SwitchLSFG_Present(VkQueue queue, const VkPresentInfoKHR& present_info, bool new_picture, VkResult& result)
 {
 	const SwitchLSFGState state = SwitchLSFG_PollState();
 	if (state.reset_session)
@@ -323,9 +264,8 @@ bool SwitchLSFG_Present(VkQueue queue, const VkPresentInfoKHR& present_info, VkR
 		present_info.pSwapchains[0] != s_swapchain)
 		return false;
 
-	const double now_sec = MonotonicSec();
 	const SwitchLSFGFramePlan plan = s_scheduler.Evaluate(
-		now_sec, state.active, true, state.speed_control_state, state.reset_session);
+		MonotonicSec(), state.active, new_picture, state.speed_control_state, state.reset_session);
 
 	// Docked with the 120 Hz option, a 50/60 FPS game moves the output to 120 Hz (1440p or 1080p) while frame generation
 	// is on; the resize reaches the swapchain through Host::BeginPresentFrame.
@@ -340,7 +280,6 @@ bool SwitchLSFG_Present(VkQueue queue, const VkPresentInfoKHR& present_info, VkR
 
 	if (!state.active)
 	{
-		s_log_window_sec = 0.0;
 		if (!state.enabled)
 		{
 			DestroyRuntime();
@@ -350,32 +289,10 @@ bool SwitchLSFG_Present(VkQueue queue, const VkPresentInfoKHR& present_info, VkR
 		return false;
 	}
 
-	if (plan.resetHistory)
-	{
-		++s_log_resets;
-		if (now_sec - s_log_last_reset_sec >= 0.5)
-		{
-			s_log_last_reset_sec = now_sec;
-			INFO_LOG("LSFG [VK]: history reset ({}, raw={:.1f}ms, prev={:.1f}fps)",
-				plan.resetReason ? plan.resetReason : "unknown", plan.rawIntervalMs, plan.smoothedSourceFps);
-		}
-	}
-
-	if (plan.highRatePassthrough && !plan.updateHistory)
-	{
-		SwitchLSFG_SetStatus(true, true);
-		RecordVkTelemetry(now_sec, state, plan, 0u, 0.0);
-		return false;
-	}
-
-	if (!plan.updateHistory)
-	{
-		SwitchLSFG_SetStatus(true, false);
-		RecordVkTelemetry(now_sec, state, plan, 0u, 0.0);
-		return false;
-	}
-
 	SwitchLSFG_SetStatus(true, plan.highRatePassthrough);
+	if (!plan.updateHistory)
+		return false;
+
 	const uint32_t capacity = SwitchLSFGScheduler::RequiredGeneratedCapacity(sched_cfg);
 	const bool fresh_runtime = !s_runtime;
 	if (!TryCreateRuntime(queue, state, capacity))
@@ -386,12 +303,10 @@ bool SwitchLSFG_Present(VkQueue queue, const VkPresentInfoKHR& present_info, VkR
 	if (!fresh_runtime && (!generated_last || plan.resetHistory))
 		lsfg_nx_reset_history(s_runtime);
 
-	const double present_start = MonotonicSec();
 	uint32_t generated_presented = 0;
 	if (lsfg_nx_present(s_runtime, queue, &present_info,
 			plan.count > 0u ? plan.timestamps.data() : nullptr, plan.count, &generated_presented, &result))
 	{
-		const double present_ms = (MonotonicSec() - present_start) * 1000.0;
 		if (result == VK_ERROR_INITIALIZATION_FAILED)
 		{
 			// The bridge failed inside the present: frame generation goes off, and the swapchain is rebuilt.
@@ -403,7 +318,6 @@ bool SwitchLSFG_Present(VkQueue queue, const VkPresentInfoKHR& present_info, VkR
 			return true;
 		}
 		SwitchLSFG_SetLastGeneratedCount(generated_presented);
-		RecordVkTelemetry(now_sec, state, plan, generated_presented, present_ms);
 		s_generated_last = true;
 		return true;
 	}

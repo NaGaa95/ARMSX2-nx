@@ -503,19 +503,6 @@ private:
 	bool m_lsfg_preparation_performance = true;
 	bool m_lsfg_preparation_fp16 = false;
 	Deko3DLSFG::PreparedShaders m_lsfg_prepared;
-	// Lightweight telemetry window (flushed to emulog.txt every 2s while active).
-	u64 m_lsfg_log_window_ns = 0;
-	u64 m_lsfg_last_reset_log_ns = 0;
-	u32 m_lsfg_log_real = 0;
-	u32 m_lsfg_log_gen = 0;
-	u32 m_lsfg_log_counts[4] = {};
-	u32 m_lsfg_log_resets = 0;
-	u32 m_lsfg_log_hirate = 0;
-	u32 m_lsfg_log_dup = 0;
-	float m_lsfg_log_min_dt_ms = 9999.0f;
-	float m_lsfg_log_max_dt_ms = 0.0f;
-	double m_lsfg_log_present_ms_sum = 0.0;
-	double m_lsfg_log_present_ms_max = 0.0;
 #endif
 #endif
 };

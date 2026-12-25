@@ -1195,8 +1195,21 @@ void GSRenderer::ShowField(const GSFieldShow::Field& show)
 
 	bool skip_frame = false;
 #ifdef ARMSX2_NX
-	// LSFG interpolates between unique frames: a 30 FPS game's repeated presents would read as 60 FPS.
-	if (GSConfig.SkipDuplicateFrames || SwitchLSFG_IsEnabled())
+	// LSFG interpolates between pictures: a 30 FPS game's repeated presents would read as 60 FPS. A field that shows the
+	// picture again with other display registers is a repeat too, until the next picture is due: past that it can be a fade
+	// over a still picture.
+	const bool frame_generation = SwitchLSFG_IsEnabled();
+	m_fields_since_picture++;
+	if (show.new_picture)
+	{
+		m_picture_fields = std::min(m_fields_since_picture, MAX_SKIPPED_DUPLICATE_FRAMES + 1);
+		m_fields_since_picture = 0;
+	}
+	else if (frame_generation && m_fields_since_picture < m_picture_fields)
+	{
+		is_unique_frame = false;
+	}
+	if (GSConfig.SkipDuplicateFrames || frame_generation)
 #else
 	if (GSConfig.SkipDuplicateFrames)
 #endif

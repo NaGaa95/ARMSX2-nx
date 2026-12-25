@@ -2379,7 +2379,7 @@ void GSDeviceDK::UpdateFrameGenerationDisplay()
 	if (!m_lsfg_display_used && m_lsfg_state.active)
 	{
 		(void)m_lsfg_scheduler.Evaluate(
-			static_cast<double>(MonotonicNs()) * 1e-9, true, m_present_has_new_frame,
+			static_cast<double>(MonotonicNs()) * 1e-9, true, m_present_has_new_picture,
 			m_lsfg_state.speed_control_state, false);
 	}
 	if (!m_lsfg_state.enabled || !m_lsfg_state.high_refresh)
@@ -2428,29 +2428,16 @@ bool GSDeviceDK::PresentFrameGenerationImage(const DkImage& image, bool last)
 void GSDeviceDK::SubmitGeneratedFrame()
 {
 	m_lsfg_display_used = false;
-	const u64 now_ns = MonotonicNs();
 	const DkImage* const real_image = m_lsfg_input ? m_lsfg_input : (m_lsfg_generator ? m_lsfg_generator->InputImage() : nullptr);
 	m_lsfg_input = nullptr;
 	const SwitchLSFGFramePlan plan = m_lsfg_scheduler.Evaluate(
-		static_cast<double>(now_ns) * 1e-9, m_lsfg_state.active && m_lsfg_generator != nullptr,
-		m_present_has_new_frame, m_lsfg_state.speed_control_state, false);
+		static_cast<double>(MonotonicNs()) * 1e-9, m_lsfg_state.active && m_lsfg_generator != nullptr,
+		m_present_has_new_picture, m_lsfg_state.speed_control_state, false);
 	if (plan.resetHistory && m_lsfg_generator)
-	{
 		m_lsfg_generator->Reset();
-		if (m_lsfg_state.active)
-		{
-			++m_lsfg_log_resets;
-			if (now_ns - m_lsfg_last_reset_log_ns >= 500'000'000ULL)
-			{
-				m_lsfg_last_reset_log_ns = now_ns;
-				Console.WriteLn("LSFG [DK3D]: history reset (%s, raw=%.1fms, prev=%.1ffps)",
-					plan.resetReason ? plan.resetReason : "unknown", plan.rawIntervalMs, plan.smoothedSourceFps);
-			}
-		}
-	}
 	uint32_t generated_count = 0;
-	// Only a present that carries a new game frame updates history / generates interpolated output.
-	if (plan.updateHistory && m_lsfg_generator && real_image && m_present_has_new_frame)
+	// Only a present that carries a new picture updates history / generates interpolated output.
+	if (plan.updateHistory && m_lsfg_generator && real_image && m_present_has_new_picture)
 	{
 		generated_count = m_lsfg_generator->Generate(m_cmdbuf, *real_image, static_cast<u32>(m_present_width),
 			static_cast<u32>(m_present_height), plan.timestamps.data(), plan.count);
@@ -2467,7 +2454,6 @@ void GSDeviceDK::SubmitGeneratedFrame()
 #else
 	ApplySwapInterval(generated_count > 0u);
 #endif
-	const u64 present_start = MonotonicNs();
 	bool presented = true;
 	uint32_t generated_presented = 0;
 	for (uint32_t i = 0; i < generated_count && presented; ++i)
@@ -2482,7 +2468,6 @@ void GSDeviceDK::SubmitGeneratedFrame()
 	}
 	SwitchLSFG_SetLastGeneratedCount(generated_presented);
 	presented = presented && real_image && PresentFrameGenerationImage(*real_image, true);
-	const double present_ms = static_cast<double>(MonotonicNs() - present_start) * 1e-6;
 	if (!presented)
 	{
 		// No image to present to (or a fault): the frame's work still goes to the GPU.
@@ -2492,65 +2477,6 @@ void GSDeviceDK::SubmitGeneratedFrame()
 #ifdef __SWITCH2__
 	PresentGuestCopy(guest_slot);
 #endif
-
-	// Periodic 2-second telemetry log while active (helps diagnose pacing/frame drops on hardware).
-	if (m_lsfg_state.active)
-	{
-		if (m_lsfg_log_window_ns == 0)
-			m_lsfg_log_window_ns = now_ns;
-		if (!m_present_has_new_frame)
-			++m_lsfg_log_dup;
-		else
-		{
-			++m_lsfg_log_real;
-			m_lsfg_log_gen += generated_presented;
-			m_lsfg_log_counts[std::min(generated_presented, 3u)]++;
-			if (plan.rawIntervalMs > 0.0f)
-			{
-				m_lsfg_log_min_dt_ms = std::min(m_lsfg_log_min_dt_ms, plan.rawIntervalMs);
-				m_lsfg_log_max_dt_ms = std::max(m_lsfg_log_max_dt_ms, plan.rawIntervalMs);
-			}
-		}
-		if (plan.highRatePassthrough)
-			++m_lsfg_log_hirate;
-		m_lsfg_log_present_ms_sum += present_ms;
-		m_lsfg_log_present_ms_max = std::max(m_lsfg_log_present_ms_max, present_ms);
-
-		const u64 elapsed_ns = now_ns - m_lsfg_log_window_ns;
-		if (elapsed_ns >= 2'000'000'000ULL)
-		{
-			const double sec = static_cast<double>(elapsed_ns) * 1e-9;
-			const double real_fps = static_cast<double>(m_lsfg_log_real) / sec;
-			const double out_fps = static_cast<double>(m_lsfg_log_real + m_lsfg_log_gen) / sec;
-			const u32 total_presents = std::max(1u, m_lsfg_log_real + m_lsfg_log_dup);
-			const double avg_present_ms = m_lsfg_log_present_ms_sum / static_cast<double>(total_presents);
-			Console.WriteLn(
-				"LSFG [DK3D] %.1fs: mode=%s real=%u (%.1f fps, dt=%.1f..%.1fms) gen=%u (c0=%u c1=%u c2=%u c3=%u) "
-				"out=%.1f fps | resets=%u hiRate=%u dup=%u | present=%.1fms (max=%.1fms)",
-				sec, m_lsfg_state.mode == SwitchLSFGMode::Fixed ? "fixed" : "adaptive",
-				m_lsfg_log_real, real_fps,
-				m_lsfg_log_real ? m_lsfg_log_min_dt_ms : 0.0f, m_lsfg_log_max_dt_ms,
-				m_lsfg_log_gen, m_lsfg_log_counts[0], m_lsfg_log_counts[1], m_lsfg_log_counts[2], m_lsfg_log_counts[3],
-				out_fps, m_lsfg_log_resets, m_lsfg_log_hirate, m_lsfg_log_dup,
-				avg_present_ms, m_lsfg_log_present_ms_max);
-			m_lsfg_log_window_ns = now_ns;
-			m_lsfg_log_real = 0;
-			m_lsfg_log_gen = 0;
-			for (u32& c : m_lsfg_log_counts)
-				c = 0;
-			m_lsfg_log_resets = 0;
-			m_lsfg_log_hirate = 0;
-			m_lsfg_log_dup = 0;
-			m_lsfg_log_min_dt_ms = 9999.0f;
-			m_lsfg_log_max_dt_ms = 0.0f;
-			m_lsfg_log_present_ms_sum = 0.0;
-			m_lsfg_log_present_ms_max = 0.0;
-		}
-	}
-	else
-	{
-		m_lsfg_log_window_ns = 0;
-	}
 	m_present_slot = -1;
 	m_frame_active = false;
 }

@@ -72,6 +72,12 @@ private:
 	bool m_new_picture = false;
 	/// A field with a new picture was shown since the last present.
 	bool m_picture_since_present = false;
+#ifdef ARMSX2_NX
+	/// Fields shown since the last new picture.
+	u32 m_fields_since_picture = 0;
+	/// Fields from the picture before to the last one, MAX_SKIPPED_DUPLICATE_FRAMES + 1 at most.
+	u32 m_picture_fields = 1;
+#endif
 	/// The presented-FPS cap left out the last show.
 	bool m_fps_cap_present_skip = false;
 

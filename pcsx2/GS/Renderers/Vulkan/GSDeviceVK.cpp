@@ -2231,7 +2231,7 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
 			present_swap_chain->GetRenderingFinishedSemaphorePtr(), 1, present_swap_chain->GetSwapChainPtr(),
 			present_swap_chain->GetCurrentImageIndexPtr(), nullptr};
 
-		if (!QueuePresent(present_swap_chain, present_info))
+		if (!QueuePresent(present_swap_chain, present_info, has_new_picture))
 			return;
 
 #ifdef __ANDROID__
@@ -2248,7 +2248,7 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
 	}
 }
 
-bool GSDeviceVK::QueuePresent(VKSwapChain* swap_chain, const VkPresentInfoKHR& present_info)
+bool GSDeviceVK::QueuePresent(VKSwapChain* swap_chain, const VkPresentInfoKHR& present_info, [[maybe_unused]] bool new_picture)
 {
 	swap_chain->ResetImageAcquireResult();
 
@@ -2257,7 +2257,7 @@ bool GSDeviceVK::QueuePresent(VKSwapChain* swap_chain, const VkPresentInfoKHR& p
 	VkResult res;
 #ifdef ARMSX2_NX
 	// LSFG 2x presents the generated frame, then the real one.
-	if (!SwitchLSFG_Present(m_present_queue, present_info, res))
+	if (!SwitchLSFG_Present(m_present_queue, present_info, new_picture, res))
 #endif
 		res = vkQueuePresentKHR(m_present_queue, &present_info);
 	if (stats)

@@ -28,8 +28,6 @@ struct SwitchLSFGFramePlan
 	bool updateHistory = false;
 	uint32_t effectiveTargetHz = 60;
 	float smoothedSourceFps = 0.0f;
-	float rawIntervalMs = 0.0f;
-	const char* resetReason = nullptr;
 };
 
 struct SwitchLSFGSchedulerConfig
