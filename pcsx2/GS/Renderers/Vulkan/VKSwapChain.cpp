@@ -878,6 +878,10 @@ bool VKSwapChain::CreateSwapChain()
 	// Determine the dimensions of the swap chain. Values of -1 indicate the size we specify here
 	// determines window size?
 	VkExtent2D size = surface_capabilities.currentExtent;
+#if defined(__SWITCH__) && !defined(__SWITCH2__)
+	// The Switch's window takes the size of its swap chain. currentExtent is the one it had.
+	size.width = UINT32_MAX;
+#endif
 	if (size.width == UINT32_MAX)
 	{
 		size.width = m_window_info.surface_width;

@@ -614,6 +614,8 @@ static const SettingHelpEntry SETTING_HELP[] = {
 #else
   {CPU_CORES_KEY, "Performance",
    "How many of the Switch's four CPU cores this process may use. With four, ARMSX2 keeps audio output, audio time-stretching, input polling and disc decompression on core 3, off the EE, VU and GS cores, and lets helper threads use its idle time. The HOME Menu shortcut runs on all four."},
+  {DOCKED_RESOLUTION_KEY, "Display",
+   "Sets the resolution of the picture sent to the TV. 1080p is sharper and takes a little more GPU time; at 720p the console enlarges the picture. While frame generation is on, the picture is 720p. Handheld is always 720p."},
 #endif
   {AUDIO_BACKEND_KEY, "Audio backend",
    "audren plays the sound through the console's audio renderer, which resamples and mixes it on the audio DSP. audout is the older output that the CPU feeds directly; use it if a game has no sound or crackles with audren."},

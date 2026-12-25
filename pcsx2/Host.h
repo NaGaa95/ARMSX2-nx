@@ -19,6 +19,7 @@
 
 class ProgressCallback;
 class SettingsInterface;
+struct WindowInfo;
 
 namespace Host
 {
@@ -87,6 +88,10 @@ namespace Host
 	// The current session's FastLoad state. Set on the VM thread.
 	bool IsSwitchCpuBoostEnabled();
 	void SetSwitchCpuBoostEnabled(bool enabled);
+#ifndef __SWITCH2__
+	/// Sets the size that the Switch's picture has now, 1280x720 or 1920x1080, and the scale that keeps the overlay as large.
+	void GetSwitchDisplaySize(WindowInfo* wi);
+#endif
 #endif
 
 	/// Requests a specific display window size.

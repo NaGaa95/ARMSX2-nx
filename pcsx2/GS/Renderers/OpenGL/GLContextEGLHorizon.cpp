@@ -8,6 +8,7 @@
 #include "common/Path.h"
 
 #include "Config.h"
+#include "Host.h"
 
 #ifdef __SWITCH2__
 #include "nx2_platform.h"
@@ -82,26 +83,44 @@ EGLDisplay GLContextEGLHorizon::GetPlatformDisplay(Error* error)
 
 EGLNativeWindowType GLContextEGLHorizon::GetNativeWindow(EGLConfig config)
 {
-	return static_cast<EGLNativeWindowType>(m_wi.window_handle ? m_wi.window_handle : nwindowGetDefault());
+	NWindow* const window = m_wi.window_handle ? static_cast<NWindow*>(m_wi.window_handle) : nwindowGetDefault();
+#ifndef __SWITCH2__
+	// (a window without a surface: ResizeSurface sizes one that has it)
+	nwindowSetDimensions(window, m_wi.surface_width, m_wi.surface_height);
+#endif
+	return static_cast<EGLNativeWindowType>(window);
+}
+
+void GLContextEGLHorizon::ResizeSurface(u32 new_surface_width, u32 new_surface_height)
+{
+#ifndef __SWITCH2__
+	// EGL_MESA_horizon_surface_resize. (Switch 2: libounce sizes the window, and Mesa follows it at the next swap.)
+	const auto resize_surface = reinterpret_cast<EGLBoolean (*)(EGLDisplay, EGLSurface, EGLint, EGLint)>(
+		eglGetProcAddress("eglResizeSurfaceMESA"));
+	if (!resize_surface || !resize_surface(m_display, m_surface, new_surface_width, new_surface_height))
+	{
+		Console.ErrorFmt("eglResizeSurfaceMESA() to {}x{} failed: 0x{:x}", new_surface_width, new_surface_height, eglGetError());
+		return;
+	}
+#endif
+	GLContextEGL::ResizeSurface(new_surface_width, new_surface_height);
 }
 
 void GLContextEGLHorizon::FillWindowInfo(WindowInfo* wi)
 {
+	wi->type = WindowInfo::Type::VI;
+	wi->window_handle = nwindowGetDefault();
 #ifdef __SWITCH2__
 	u32 width = 1920, height = 1080;
 	nx2DisplaySize(&width, &height);
-	const float refresh_rate = static_cast<float>(nx2DisplayRefreshRate());
-#else
-	// (the Switch's other renderers draw to the same 720p window)
-	const u32 width = 1280, height = 720;
-	const float refresh_rate = 60.0f;
-#endif
-	wi->type = WindowInfo::Type::VI;
-	wi->window_handle = nwindowGetDefault();
 	wi->surface_width = width;
 	wi->surface_height = height;
-	wi->surface_refresh_rate = refresh_rate;
+	wi->surface_refresh_rate = static_cast<float>(nx2DisplayRefreshRate());
 	wi->surface_scale = 1.0f;
+#else
+	Host::GetSwitchDisplaySize(wi);
+	wi->surface_refresh_rate = 60.0f;
+#endif
 }
 
 void GLContextEGLHorizon::PrepareDriver(bool zink)

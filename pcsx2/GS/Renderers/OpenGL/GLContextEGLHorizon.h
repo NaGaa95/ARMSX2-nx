@@ -15,8 +15,9 @@ public:
 	static std::unique_ptr<GLContext> Create(const WindowInfo& wi, std::span<const Version> versions_to_try, Error* error);
 	std::unique_ptr<GLContext> CreateSharedContext(const WindowInfo& wi, Error* error) override;
 	bool SetSwapInterval(s32 interval) override;
+	void ResizeSurface(u32 new_surface_width = 0, u32 new_surface_height = 0) override;
 
-	// The window nx2DisplayInit set up (1920x1080 handheld, the TV's resolution docked).
+	// The Switch's window, or the one nx2DisplayInit set up (1920x1080 handheld, the TV's resolution docked).
 	static void FillWindowInfo(WindowInfo* wi);
 	// Before eglInitialize: picks nvc0 or Zink and its shader cache directory, and gets the GPU back from the launcher.
 	static void PrepareDriver(bool zink);

@@ -7,6 +7,7 @@
 #include "GS/Renderers/Common/GSVertex.h"
 #include "GS/GSCacheFile.h"
 #include "GS/GSPerfMon.h"
+#include "Host.h"
 #include "PerformanceMetrics.h"
 
 #include "imgui.h"
@@ -606,13 +607,12 @@ bool GSDeviceDK::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
 	m_window_info.surface_width = display_width;
 	m_window_info.surface_height = display_height;
 	m_window_info.surface_refresh_rate = static_cast<float>(nx2DisplayRefreshRate());
+	m_window_info.surface_scale = 1.0f;
 #else
 	m_name = "deko3d";
-	m_window_info.surface_width = 1280;
-	m_window_info.surface_height = 720;
+	Host::GetSwitchDisplaySize(&m_window_info);
 	m_window_info.surface_refresh_rate = 60.0f;
 #endif
-	m_window_info.surface_scale = 1.0f;
 
 #ifdef __SWITCH__
 	m_present_width = static_cast<int>(m_window_info.surface_width);
@@ -1886,9 +1886,11 @@ bool GSDeviceDK::UpdateWindow()
 
 void GSDeviceDK::ResizeWindow(u32 new_window_width, u32 new_window_height, float new_window_scale)
 {
+#ifdef __SWITCH__
 #ifdef __SWITCH2__
-	// Docking or a TV mode change resized the window: new framebuffers.
 	m_window_info.surface_refresh_rate = static_cast<float>(nx2DisplayRefreshRate());
+#endif
+	// Docking or a TV mode change resized the window: new framebuffers.
 	if (!m_device || new_window_width == 0 || new_window_height == 0 ||
 		(m_swapchain && static_cast<int>(new_window_width) == m_present_width &&
 			static_cast<int>(new_window_height) == m_present_height))
@@ -1915,11 +1917,9 @@ bool GSDeviceDK::SupportsExclusiveFullscreen() const
 GSDevice::PresentResult GSDeviceDK::DoBeginPresent(bool frame_skip)
 {
 #ifdef __SWITCH__
-#ifdef __SWITCH2__
 	// A swapchain that could not be made at a resize: try again once per present.
 	if (!m_swapchain && m_device && !frame_skip)
 		CreateSwapchain();
-#endif
 	if (frame_skip || !m_swapchain)
 	{
 		SubmitFrame();
@@ -2297,9 +2297,16 @@ void GSDeviceDK::UpdateFrameGeneration()
 
 	// Docked with the 120 Hz option, a 50/60 FPS game moves the output to 1440p: wait until the game is measured and the
 	// window has the size it keeps, rather than make a generator for a size that is then replaced.
+#ifdef __SWITCH2__
 	u32 window_width = 0, window_height = 0;
 	const bool resizing = R_SUCCEEDED(nwindowGetDimensions(nwindowGetDefault(), &window_width, &window_height)) &&
 		(static_cast<int>(window_width) != m_present_width || static_cast<int>(window_height) != m_present_height);
+#else
+	// (on the TV, turning it on takes the picture from 1080p to 720p)
+	WindowInfo window;
+	Host::GetSwitchDisplaySize(&window);
+	const bool resizing = static_cast<int>(window.surface_height) != m_present_height;
+#endif
 	const bool low_rate_measured = (m_lsfg_scheduler.SmoothedIntervalSec() > 0.0) && !m_lsfg_scheduler.HighRateSource();
 	const bool measuring = state.high_refresh && DisplayRefreshRate() < 120 && !low_rate_measured;
 	if (!m_lsfg_generator && (resizing || measuring))

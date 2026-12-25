@@ -170,6 +170,9 @@ inline constexpr PadBinding PAD_BINDINGS[] = {
   {"R3",                {"Pad1/SwitchR3","Pad2/SwitchR3","Pad3/SwitchR3","Pad4/SwitchR3","Pad5/SwitchR3","Pad6/SwitchR3","Pad7/SwitchR3","Pad8/SwitchR3"}, "StickR"},
   {"Analog button",     {"Pad1/SwitchAnalog","Pad2/SwitchAnalog","Pad3/SwitchAnalog","Pad4/SwitchAnalog","Pad5/SwitchAnalog","Pad6/SwitchAnalog","Pad7/SwitchAnalog","Pad8/SwitchAnalog"}, "None"},
 };
+#ifndef __SWITCH2__
+inline constexpr Choice C_docked[] = {{"720p","720"}, {"1080p","1080"}};
+#endif
 inline constexpr Choice C_rotation[] = {{"0°","0"}, {"90°","90"}, {"180°","180"}, {"270°","270"}};
 inline constexpr Choice C_tv[] = {{"Off","0"}, {"Scanlines","1"}, {"Diagonal","2"}, {"Triangular","3"},
     {"Wave","4"}, {"Lottes CRT","5"}, {"4xRGSS","6"}, {"NxAGSS","7"}};
@@ -220,6 +223,10 @@ enum { SCR_GRAPHICS, SCR_DISPLAY, SCR_OSD, SCR_ENHANCE, SCR_GS_FIXES, SCR_AUDIO,
        SCR_CPU, SCR_PAD1, SCR_PAD2, SCR_BOOT, SCR_NETWORK, SCR_RA_ADVANCED, SCR_FRAMEGEN, SCR_PAD3, SCR_PAD4, SCR_PAD5, SCR_PAD6, SCR_PAD7, SCR_PAD8, SCR_HOTKEYS, SCR_COUNT };
 
 inline constexpr char UPSCALE_KEY[] = "EmuCore/GS/upscale_multiplier";
+#ifndef __SWITCH2__
+// (the Switch 2 draws at the TV's own resolution)
+inline constexpr char DOCKED_RESOLUTION_KEY[] = "Switch/DockedResolution";
+#endif
 inline constexpr Opt S_graphics[] = {
   O_BOOT("Renderer", RENDERER_KEY, C_backend, "18"),
   O_CHOICE("Resolution scale", UPSCALE_KEY, C_upscale, "1"),
@@ -239,6 +246,9 @@ inline constexpr Opt S_display[] = {
   O_BOOL("FMV comb filter", "EmuCore/GS/movie_comb_deinterlace", "false"),
   O_CHOICE("Display filtering", "EmuCore/GS/linear_present_mode", C_present, "1"),
   O_BOOL("Integer scaling", "EmuCore/GS/IntegerScaling", "false"),
+#ifndef __SWITCH2__
+  O_CHOICE("Docked resolution", DOCKED_RESOLUTION_KEY, C_docked, "1080"),
+#endif
   O_NOT_DK("Rotation", "EmuCore/GS/DisplayRotation", C_rotation, "0"),
   O_BOOL("Anti-blur", "EmuCore/GS/pcrtc_antiblur", "true"),
   O_BOOL("Screen offsets", "EmuCore/GS/pcrtc_offsets", "false"),

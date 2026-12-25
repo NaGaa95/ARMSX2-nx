@@ -53,6 +53,9 @@ namespace
 	std::atomic_bool s_cpu_thread_valid{false};
 	std::atomic_bool s_exit_requested{false};
 	std::atomic_bool s_save_resume_state{false};
+#if defined(ARMSX2_NX) && !defined(__SWITCH2__)
+	std::atomic_bool s_docked_1080p{true};
+#endif
 
 	std::mutex s_gamelist_refresh_mutex;
 	std::thread s_gamelist_refresh_thread;
@@ -211,8 +214,31 @@ void Host::BeginPresentFrame()
 		if (rate_changed)
 			Host::RunOnCPUThread([]() { VMManager::UpdateTargetSpeed(); });
 	}
+#elif defined(ARMSX2_NX)
+	// Docking, the "Docked resolution" setting and frame generation change the size.
+	static u32 s_last_height = 0;
+	WindowInfo wi;
+	GetSwitchDisplaySize(&wi);
+	if (wi.surface_height != s_last_height)
+	{
+		s_last_height = wi.surface_height;
+		INFO_LOG("Switch: display {}x{}", wi.surface_width, wi.surface_height);
+		GSResizeDisplayWindow(wi.surface_width, wi.surface_height, wi.surface_scale);
+	}
 #endif
 }
+
+#if defined(ARMSX2_NX) && !defined(__SWITCH2__)
+void Host::GetSwitchDisplaySize(WindowInfo* wi)
+{
+	// (frame generation makes each extra frame at this size: 1080p takes more than twice the GPU time of 720p)
+	const bool full_hd = appletGetOperationMode() == AppletOperationMode_Console &&
+						 s_docked_1080p.load(std::memory_order_acquire) && !SwitchLSFG_IsEnabled();
+	wi->surface_width = full_hd ? 1920 : 1280;
+	wi->surface_height = full_hd ? 1080 : 720;
+	wi->surface_scale = full_hd ? 1.5f : 1.0f;
+}
+#endif
 
 std::optional<WindowInfo> Host::GetTopLevelWindowInfo()
 {
@@ -236,6 +262,9 @@ void Host::LoadSettings(SettingsInterface& si, std::unique_lock<std::mutex>& loc
 {
 #ifdef ARMSX2_NX
 	HorizonHost::LoadPadBindings(si);
+#ifndef __SWITCH2__
+	s_docked_1080p.store(si.GetIntValue("Switch", "DockedResolution", 1080) != 720, std::memory_order_release);
+#endif
 #endif
 }
 
