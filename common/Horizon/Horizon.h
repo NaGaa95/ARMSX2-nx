@@ -6,9 +6,14 @@
 
 #define u128 nx_u128
 #define s128 nx_s128
+// (libounce brings elf.h in, Elfheader.h has its own)
+#define Elf32_Sym nx_Elf32_Sym
+#define Elf32_Rel nx_Elf32_Rel
 #include <switch.h>
 #undef u128
 #undef s128
+#undef Elf32_Sym
+#undef Elf32_Rel
 
 namespace Horizon
 {
