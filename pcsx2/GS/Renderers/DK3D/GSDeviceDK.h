@@ -193,7 +193,8 @@ private:
 	// Before a draw with a depth target: keeps Zcull off the draws whose shader writes the depth (Switch only).
 	void SetZcullForDraw(bool shader_depth);
 	// drako3d runs copies (uploads, image copies, blits, readbacks) on Ampere's copy engine, concurrently with the 3D
-	// engine: only a full barrier orders the two, in both directions. No-ops on the Switch, where copies stay in order.
+	// engine: only a full barrier orders the two, in both directions. On the Switch copies stay in order, but leave what
+	// was read of the image before in the texture cache.
 	__fi void BeforeCopyEngine() // before every copy, blit, upload or readback
 	{
 #ifdef __SWITCH2__
@@ -208,6 +209,13 @@ private:
 		if (m_copy_engine_busy)
 			IssueBarrier(DkBarrier_Full, DkInvalidateFlags_Image);
 		m_3d_since_full_barrier = true;
+#else
+		if (m_image_uploaded)
+		{
+			// (not IssueBarrier: this orders no render target, m_gpu_write_gen stays)
+			m_image_uploaded = false;
+			dkCmdBufBarrier(m_cmdbuf, DkBarrier_None, DkInvalidateFlags_Image);
+		}
 #endif
 	}
 #ifdef __SWITCH2__
@@ -216,6 +224,7 @@ private:
 	bool m_3d_since_full_barrier = true;
 	static constexpr DkBarrier READBACK_BARRIER = DkBarrier_Full;
 #else
+	bool m_image_uploaded = false;
 	static constexpr DkBarrier READBACK_BARRIER = DkBarrier_Primitives;
 #endif
 	// GPU-side timestamp report into the per-frame timing slot

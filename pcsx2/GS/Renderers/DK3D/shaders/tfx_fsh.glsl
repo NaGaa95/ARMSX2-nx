@@ -100,6 +100,8 @@ layout(std140, binding = 0) uniform cbSel
 	uint ub_sel_zclamp;
 	uint ub_sel_rta_source_correction;
 	uint ub_sel_depth_at_pixel;
+	uint ub_sel_sprite_edge_clamp;
+	uint ub_sel_sprite_ramp;
 };
 
 // Variants are generated from this source by prepending one TFX_VARIANT_* define (see switch/app/CMakeLists.txt)
@@ -194,6 +196,8 @@ layout(std140, binding = 0) uniform cbSel
 	const uint sel_manual_lod = 0u;
 	const uint sel_replacement_alpha_snap = 0u;
 	const uint sel_native_texel_grid = 0u;
+	const uint sel_sprite_edge_clamp = 0u;
+	const uint sel_sprite_ramp = 0u;
 	#define WRAP_IS_SIMPLE true
 #else
 	#define sel_pal_fmt ub_sel_pal_fmt
@@ -206,6 +210,8 @@ layout(std140, binding = 0) uniform cbSel
 	#define sel_manual_lod ub_sel_manual_lod
 	#define sel_replacement_alpha_snap ub_sel_replacement_alpha_snap
 	#define sel_native_texel_grid ub_sel_native_texel_grid
+	#define sel_sprite_edge_clamp ub_sel_sprite_edge_clamp
+	#define sel_sprite_ramp ub_sel_sprite_ramp
 	#define WRAP_IS_SIMPLE (sel_wms < 2u && sel_wmt < 2u)
 #endif
 
@@ -286,10 +292,10 @@ vec4 fetch_raw_color(ivec2 xy)
 	return texelFetch(Texture, xy, 0);
 }
 
-int fetch_raw_depth(ivec2 xy)
+uint fetch_raw_depth(ivec2 xy)
 {
 	vec4 col = (sel_tex_is_fb != 0u) ? sample_from_rt() : texelFetch(Texture, xy, 0);
-	return int(col.r * exp2(32.0f));
+	return uint(col.r * exp2(32.0f));
 }
 
 vec4 fetch_c(ivec2 uv)
@@ -308,7 +314,7 @@ vec4 sample_p_norm(float u)
 vec4 fetch_red(ivec2 xy)
 {
 	vec4 rt = (sel_depth_fmt == 1u || sel_depth_fmt == 2u)
-		? vec4(float(fetch_raw_depth(xy) & 0xFF) / 255.0f)
+		? vec4(float(fetch_raw_depth(xy) & 0xFFu) / 255.0f)
 		: fetch_raw_color(xy);
 	return sample_p_norm(rt.r) * 255.0f;
 }
@@ -316,7 +322,7 @@ vec4 fetch_red(ivec2 xy)
 vec4 fetch_green(ivec2 xy)
 {
 	vec4 rt = (sel_depth_fmt == 1u || sel_depth_fmt == 2u)
-		? vec4(float((fetch_raw_depth(xy) >> 8) & 0xFF) / 255.0f)
+		? vec4(float((fetch_raw_depth(xy) >> 8) & 0xFFu) / 255.0f)
 		: fetch_raw_color(xy);
 	return sample_p_norm(rt.g) * 255.0f;
 }
@@ -324,7 +330,7 @@ vec4 fetch_green(ivec2 xy)
 vec4 fetch_blue(ivec2 xy)
 {
 	vec4 rt = (sel_depth_fmt == 1u || sel_depth_fmt == 2u)
-		? vec4(float((fetch_raw_depth(xy) >> 16) & 0xFF) / 255.0f)
+		? vec4(float((fetch_raw_depth(xy) >> 16) & 0xFFu) / 255.0f)
 		: fetch_raw_color(xy);
 	return sample_p_norm(rt.b) * 255.0f;
 }
@@ -342,13 +348,13 @@ vec4 fetch_gXbY(ivec2 xy)
 	// ChannelShuffle = (blue_mask, blue_shift, green_mask, green_shift).
 	if (sel_depth_fmt == 1u || sel_depth_fmt == 2u)
 	{
-		int depth = fetch_raw_depth(xy);
-		int bg = (depth >> (8 + ChannelShuffle.w)) & 0xFF;
+		uint depth = fetch_raw_depth(xy);
+		uint bg = (depth >> uint(8 + ChannelShuffle.w)) & 0xFFu;
 		return vec4(float(bg));
 	}
 	uvec4 rt = uvec4(fetch_raw_color(xy) * 255.5f);
 	uint green = (rt.g >> uint(ChannelShuffle.w)) & uint(ChannelShuffle.z);
-	uint blue = (rt.b >> uint(ChannelShuffle.y)) & uint(ChannelShuffle.x);
+	uint blue = (rt.b << uint(ChannelShuffle.y)) & uint(ChannelShuffle.x);
 	return vec4(float(green | blue));
 }
 
@@ -396,9 +402,18 @@ vec4 clamp_wrap_uv(vec4 uv)
 {
 	vec4 tex_size = WH.xyxy;
 
+	// (a region is read with texelFetch, so the sampler wraps nothing)
 	if (sel_wms == sel_wmt)
 	{
-		if (sel_wms == 2u)
+		if (sel_region_rect != 0u && sel_wms == 0u)
+		{
+			uv = fract(uv);
+		}
+		else if (sel_region_rect != 0u && sel_wms == 1u)
+		{
+			uv = clamp(uv, vec4(0.0f), vec4(1.0f));
+		}
+		else if (sel_wms == 2u)
 		{
 			uv = clamp(uv, MinMax.xyxy, MinMax.zwzw);
 		}
@@ -411,7 +426,15 @@ vec4 clamp_wrap_uv(vec4 uv)
 	}
 	else
 	{
-		if (sel_wms == 2u)
+		if (sel_region_rect != 0u && sel_wms == 0u)
+		{
+			uv.xz = fract(uv.xz);
+		}
+		else if (sel_region_rect != 0u && sel_wms == 1u)
+		{
+			uv.xz = clamp(uv.xz, vec2(0.0f), vec2(1.0f));
+		}
+		else if (sel_wms == 2u)
 		{
 			uv.xz = clamp(uv.xz, MinMax.xx, MinMax.zz);
 		}
@@ -422,7 +445,15 @@ vec4 clamp_wrap_uv(vec4 uv)
 			uv.xz = vec2((uvec2(uv.xz * tex_size.xx) & floatBitsToUint(MinMax.xx)) | floatBitsToUint(MinMax.zz)) / tex_size.xx;
 		}
 
-		if (sel_wmt == 2u)
+		if (sel_region_rect != 0u && sel_wmt == 0u)
+		{
+			uv.yw = fract(uv.yw);
+		}
+		else if (sel_region_rect != 0u && sel_wmt == 1u)
+		{
+			uv.yw = clamp(uv.yw, vec2(0.0f), vec2(1.0f));
+		}
+		else if (sel_wmt == 2u)
 		{
 			uv.yw = clamp(uv.yw, MinMax.yy, MinMax.ww);
 		}
@@ -519,15 +550,15 @@ vec4 sample_depth(vec2 st, ivec2 pos)
 	if (sel_tales != 0u)
 	{
 		// Palette converts the MSB.
-		int depth = fetch_raw_depth(pos);
-		t = texelFetch(Palette, ivec2((depth >> 8) & 0xFF, 0), 0) * 255.0f;
+		uint depth = fetch_raw_depth(pos);
+		t = texelFetch(Palette, ivec2(int((depth >> 8) & 0xFFu), 0), 0) * 255.0f;
 	}
 	else if (sel_urban_chaos != 0u)
 	{
 		// Depth read as RGB5A1: lsb via the palette, msb shifted into green.
-		int depth = fetch_raw_depth(pos);
-		t = texelFetch(Palette, ivec2(depth & 0xFF, 0), 0) * 255.0f;
-		t.g += min(float(((depth >> 8) & 0xFF) * 36), 255.0f);
+		uint depth = fetch_raw_depth(pos);
+		t = texelFetch(Palette, ivec2(int(depth & 0xFFu), 0), 0) * 255.0f;
+		t.g += min(float(((depth >> 8) & 0xFFu) * 36u), 255.0f);
 	}
 	else if (sel_depth_fmt == 1u)
 	{
@@ -664,8 +695,9 @@ bool atst(vec4 C)
 
 vec4 fog(vec4 c, float f)
 {
+	// (the GS divides its 8-bit factor by 256)
 	if (sel_fog != 0u)
-		c.rgb = trunc(mix(FogColor, c.rgb, f));
+		c.rgb = trunc(mix(FogColor, c.rgb, f * (255.0f / 256.0f)));
 	return c;
 }
 
@@ -675,12 +707,29 @@ vec4 ps_color()
 	vec2 st_int = (sel_fst != 0u) ? v_ti.zw : (v_ti.zw / v_t.w);
 	ivec2 fc = ivec2(gl_FragCoord.xy + ChannelShuffleOffset);
 
+	// Past the sprite's first column/row on a ramping axis, a sixteenth of a texel low (see tfx_vsh.glsl).
+	if (sel_sprite_ramp != 0u)
+	{
+		vec2 ramp = vec2(greaterThan(v_t.xy, vec2(0.0f)));
+		st -= ramp / (16.0f * WH.xy);
+		st_int -= ramp;
+	}
+
 	// A minifying nearest-sampled sprite reads the texel its native pixel read (GSNativeTexelGridPolicy.h).
 	// Floor first and divide rather than multiply by a reciprocal, which can land just under an integer.
 	if (sel_native_texel_grid != 0u)
 	{
 		vec2 native_here = floor(gl_FragCoord.xy) / NativeTexelGrid.z;
 		st += NativeTexelGrid.xy * (floor(native_here) - native_here);
+	}
+
+	// No device pixel of a snapped sprite samples past what its last native pixel sampled: v_t.xy, in 12.4 like its UV, on
+	// the side the coordinate moves to across the screen.
+	if (sel_sprite_edge_clamp != 0u)
+	{
+		vec2 limit = v_t.xy / (16.0f * WH.xy);
+		st.x = (dFdx(v_ti.x) >= 0.0f) ? min(st.x, limit.x) : max(st.x, limit.x);
+		st.y = (dFdy(v_ti.y) >= 0.0f) ? min(st.y, limit.y) : max(st.y, limit.y);
 	}
 
 	vec4 T;
@@ -697,7 +746,7 @@ vec4 ps_color()
 	else if (sel_channel == 6u)
 		T = fetch_gXbY(fc);
 	else if (sel_depth_fmt != 0u || sel_urban_chaos != 0u || sel_tales != 0u)
-		T = sample_depth(st_int, fc);
+		T = sample_depth(st_int, ivec2(gl_FragCoord.xy));
 	else
 		T = (sel_tme != 0u) ? sample_color(st) : vec4(0.0f);
 
@@ -750,9 +799,23 @@ void ps_blend(inout vec4 Color, inout vec4 As_rgba)
 		// (the target only when the blend takes Cd or Ad)
 		bool blend_reads_rt = (sel_blend_a == 1u || sel_blend_b == 1u || sel_blend_c == 1u || sel_blend_d == 1u);
 		vec4 RT = blend_reads_rt ? sample_from_rt() : vec4(0.0f);
-		float Ad = (sel_rta_correction != 0u) ? trunc(RT.a * 128.0f + 0.1f) / 128.0f
-											   : trunc(RT.a * 255.0f + 0.1f) / 128.0f;
-		vec3 Cd = trunc(RT.rgb * ((sel_colclip_hw != 0u) ? 65535.0f : 255.0f) + 0.1f);
+		RT.rgb = trunc(RT.rgb * ((sel_colclip_hw != 0u) ? 65535.0f : 255.0f) + 0.1f);
+		RT.a = trunc(RT.a * ((sel_rta_correction != 0u) ? 128.0f : 255.0f) + 0.1f);
+
+		// (the 16-bit colour that the shuffle writes to, as ps_color expands its source)
+		if (sel_shuffle != 0u && blend_reads_rt)
+		{
+			uvec4 denorm_rt = uvec4(RT);
+			if ((sel_process_ba & 2u) != 0u)
+				denorm_rt.rg = denorm_rt.ba;
+			RT.r = float((denorm_rt.r << 3) & 0xF8u);
+			RT.g = float(((denorm_rt.r >> 2) & 0x38u) | ((denorm_rt.g << 6) & 0xC0u));
+			RT.b = float((denorm_rt.g << 1) & 0xF8u);
+			RT.a = float(denorm_rt.g & 0x80u);
+		}
+
+		float Ad = RT.a / 128.0f;
+		vec3 Cd = RT.rgb;
 		vec3 Cs = Color.rgb;
 
 		vec3 A = (sel_blend_a == 0u) ? Cs : (sel_blend_a == 1u) ? Cd : vec3(0.0f);
@@ -944,15 +1007,16 @@ void main()
 		if (sel_abe == 0u || floor(C.a) == 128.0f)
 			C.a = 128.0f * cov;
 	}
+	// AA outputs a coverage of 1.0 as alpha
+	else if (sel_fixed_one_a != 0u)
+	{
+		C.a = 128.0f;
+	}
 
 	bool atst_pass = atst(C);
 
 	if (sel_afail == 0u && !atst_pass)
 		discard;
-
-	// AA outputs a coverage of 1.0 as alpha
-	if (sel_fixed_one_a != 0u && sel_aa1 == 0u)
-		C.a = 128.0f;
 
 	vec4 alpha_blend;
 	if (sel_blend_c == 1u && sel_a_masked != 0u)
@@ -1023,12 +1087,9 @@ void main()
 		else if (sel_read16src != 0u)
 		{
 			uvec4 denorm_c = uvec4(C);
-			uvec2 denorm_TA = uvec2(TA * 255.5f);
+			uvec2 denorm_TA = uvec2(TA * 255.0f + 0.5f);
 			C.rb = vec2(float((denorm_c.r >> 3) | (((denorm_c.g >> 3) & 0x7u) << 5)));
-			if ((denorm_c.a & 0x80u) != 0u)
-				C.ga = vec2(float((denorm_c.g >> 6) | ((denorm_c.b >> 3) << 2) | (denorm_TA.y & 0x80u)));
-			else
-				C.ga = vec2(float((denorm_c.g >> 6) | ((denorm_c.b >> 3) << 2) | (denorm_TA.x & 0x80u)));
+			C.ga = vec2(float((denorm_c.g >> 6) | ((denorm_c.b >> 3) << 2) | (denorm_TA.x & 0x80u)));
 		}
 		else if (sel_shuffle_across != 0u)
 		{
@@ -1056,11 +1117,19 @@ void main()
 
 	ps_fbmask(C);
 
-	// Use the alpha blend factor to gate the alpha write.
-	if (sel_afail == 3u)
+	// What a pixel that fails the alpha test still writes (PS_AFAIL): its colour, with its alpha gated by the blend factor
+	if (sel_afail == 4u)
 		alpha_blend.a = float(atst_pass);
 
 	o_col0.a = (sel_rta_correction != 0u) ? (C.a / 128.0f) : (C.a / 255.0f);
 	o_col0.rgb = (sel_colclip_hw == 1u) ? (C.rgb / 65535.0f) : (C.rgb / 255.0f);
 	o_col1 = alpha_blend;
+
+#ifndef FOLD_RT_READ
+	// its depth alone, or its colour with the target's alpha
+	if (sel_afail == 2u && !atst_pass)
+		o_col0 = sample_from_rt();
+	else if (sel_afail == 3u && !atst_pass)
+		o_col0.a = sample_from_rt().a;
+#endif
 }

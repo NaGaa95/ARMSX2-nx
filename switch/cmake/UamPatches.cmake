@@ -8,6 +8,8 @@ find_package(Git REQUIRED)
 set(_uam_patches
 	# a run-time index into a vector of a uniform block (the dither matrix) always read its first component
 	uniform-block-words
+	# dFdy was always 0
+	derivative-y-axis
 	# with all six dependency barriers in use, two instructions shared one
 	barrier-reuse
 	# the first instruction of a block could miss the barrier of the last one before it

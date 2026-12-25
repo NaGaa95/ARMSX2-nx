@@ -12246,8 +12246,8 @@ void GSRendererHW::EmulateAlphaTest(DATEOptions& date_options)
 	// Determine if we can use FB-fetch for color only feedback.
 	const bool free_fbfetch_feedback = features.framebuffer_fetch && !afail_needs_depth;
 
-	// Determine if we have the correct features for depth feedback.
-	const bool depth_feedback_supported = features.feedback_loops();
+	// Determine if we have the correct features for depth feedback (Deko3D's shaders do not read the depth).
+	const bool depth_feedback_supported = features.feedback_loops() && g_gs_device->GetRenderAPI() != RenderAPI::DK3D;
 
 	// We need depth feedback but do not have the correct features.
 	const bool avoid_feedback = afail_needs_depth && !depth_feedback_supported;

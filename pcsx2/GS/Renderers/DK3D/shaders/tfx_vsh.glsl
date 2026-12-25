@@ -67,6 +67,18 @@ layout(std140, binding = 0) uniform cbSel
 	uint sel_tales;
 	uint sel_automatic_lod;
 	uint sel_manual_lod;
+	uint sel_quantize_color;
+	uint sel_substitute_alpha;
+	uint sel_replacement_alpha_snap;
+	uint sel_native_texel_grid;
+	uint sel_aa1;
+	uint sel_abe;
+	uint sel_zfloor;
+	uint sel_zclamp;
+	uint sel_rta_source_correction;
+	uint sel_depth_at_pixel;
+	uint sel_sprite_edge_clamp;
+	uint sel_sprite_ramp;
 };
 
 #if defined(TFX_VS_EXPAND_POINT) || defined(TFX_VS_EXPAND_LINE) || defined(TFX_VS_EXPAND_LINE_AA1) || \
@@ -155,6 +167,31 @@ ProcessedVertex load_vertex(uint index)
 	return process_vertex(rvtx.ST, a_c, rvtx.Q, a_p, rvtx.Z, a_uv, unpackUnorm4x8(rvtx.FOG).r);
 }
 
+#if defined(TFX_VS_EXPAND_SPRITE)
+
+// The console's UV sprite ramp (GSCoordinateWalk.h, GSSpriteRampBias): from its second pixel on, a sprite reads a hair
+// below the exact coordinate on an axis where that ascends by a whole number of sixteenths of a texel per pixel and the
+// sprite's pixel extent is not a power of two. Where the first sample is on the sixteenth grid too, that is what a
+// sixteenth less reads, which the fragment shader takes off.
+//
+// Returns the distance of this corner in pixels from halfway between the first and the second sampled pixel, or -65536
+// on an axis that does not ramp. Positions and coordinates are the raw 12.4 values. The quotient stays below 2^20, so it
+// rounds to the step whenever the step is a whole number, without an integer division.
+float sprite_ramp_mark(uint pa, uint pb, uint ua, uint ub, uint corner)
+{
+	int p0 = int(min(pa, pb));
+	int p1 = int(max(pa, pb));
+	int du = (pa <= pb) ? int(ub) - int(ua) : int(ua) - int(ub);
+	int dp = p1 - p0;
+	int first = (p0 + 15) & ~15;
+	int extent = ((p1 + 15) & ~15) - first;
+	int step = int(float(du << 4) / float(dp) + 0.5f);
+	bool ramps = du > 0 && step * dp == (du << 4) && (extent & (extent - 1)) != 0 && (((first - p0) * step) & 15) == 0;
+	return ramps ? (float(int(corner) - first) / 16.0f - 0.5f) : -65536.0f;
+}
+
+#endif
+
 void main()
 {
 	ProcessedVertex vtx;
@@ -208,6 +245,19 @@ void main()
 	vtx.p.y = is_bottom ? lt.p.y : vtx.p.y;
 	vtx.t.y = is_bottom ? lt.t.y : vtx.t.y;
 	vtx.ti.yw = is_bottom ? lt.ti.yw : vtx.ti.yw;
+
+	// (a sprite with UV does not use ST)
+	if (sel_sprite_ramp != 0u)
+	{
+		RawVertex r_lt = vertex_buffer[vid_base & ~1u];
+		RawVertex r_rb = vertex_buffer[vid_base | 1u];
+		uvec2 p_lt = uvec2(bitfieldExtract(r_lt.XY, 0, 16), bitfieldExtract(r_lt.XY, 16, 16));
+		uvec2 p_rb = uvec2(bitfieldExtract(r_rb.XY, 0, 16), bitfieldExtract(r_rb.XY, 16, 16));
+		uvec2 uv_lt = uvec2(bitfieldExtract(r_lt.UV, 0, 16), bitfieldExtract(r_lt.UV, 16, 16));
+		uvec2 uv_rb = uvec2(bitfieldExtract(r_rb.UV, 0, 16), bitfieldExtract(r_rb.UV, 16, 16));
+		vtx.t.x = sprite_ramp_mark(p_lt.x, p_rb.x, uv_lt.x, uv_rb.x, is_right ? p_lt.x : p_rb.x);
+		vtx.t.y = sprite_ramp_mark(p_lt.y, p_rb.y, uv_lt.y, uv_rb.y, is_bottom ? p_lt.y : p_rb.y);
+	}
 
 #endif
 

@@ -86,8 +86,9 @@ namespace
 		u32 zfloor, zclamp;
 		u32 rta_source_correction;
 		u32 depth_at_pixel;
+		u32 sprite_edge_clamp, sprite_ramp;
 	};
-	static_assert(sizeof(DKTfxSelector) == 248);
+	static_assert(sizeof(DKTfxSelector) == 256);
 	static_assert(sizeof(GSHWDrawConfig::VSConstantBuffer) == 48);
 	static_assert(sizeof(GSHWDrawConfig::PSConstantBuffer) == 288);
 	static_assert(offsetof(GSHWDrawConfig::PSConstantBuffer, ChannelShuffleOffset) == 144);
@@ -167,6 +168,8 @@ namespace
 		sel.zclamp = ps.zclamp;
 		sel.rta_source_correction = ps.rta_source_correction;
 		sel.depth_at_pixel = ps.depth_at_pixel;
+		sel.sprite_edge_clamp = ps.sprite_edge_clamp;
+		sel.sprite_ramp = ps.sprite_ramp;
 		return sel;
 	}
 
@@ -260,7 +263,7 @@ namespace
 		"shuffle_same", "read16src", "process_ba", "process_rg", "shuffle_across", "write_rg", "fbmask", "scanmsk", "date",
 		"depth_fmt", "urban_chaos", "tales", "automatic_lod", "manual_lod", "quantize_color", "substitute_alpha",
 		"replacement_alpha_snap", "native_texel_grid", "aa1", "abe", "zfloor", "zclamp", "rta_source_correction",
-		"depth_at_pixel"};
+		"depth_at_pixel", "sprite_edge_clamp", "sprite_ramp"};
 	static_assert(sizeof(TFX_SEL_NAMES) / sizeof(TFX_SEL_NAMES[0]) == sizeof(DKTfxSelector) / sizeof(u32));
 
 	u64 HashBytes(const void* data, size_t size, u64 hash = 0xcbf29ce484222325ull)
@@ -839,6 +842,8 @@ bool GSDeviceDK::CreateDeviceObjects()
 	m_features.texture_barrier = true;
 	m_features.present_from_back_thread = true;
 	m_features.provoking_vertex_last = true; // dkRasterizerStateDefaults
+	m_features.sprite_edge_clamp = true;
+	m_features.sprite_ramp = true;
 	// Block-compressed replacement textures
 	m_features.dxt_textures = true;
 	m_features.bptc_textures = true;
@@ -915,7 +920,12 @@ void GSDeviceDK::IssueBarrier(DkBarrier mode, u32 invalidate_flags)
 {
 	dkCmdBufBarrier(m_cmdbuf, mode, invalidate_flags);
 	if (invalidate_flags & DkInvalidateFlags_Image)
+	{
 		m_gpu_write_gen++;
+#ifndef __SWITCH2__
+		m_image_uploaded = false;
+#endif
+	}
 #ifdef __SWITCH2__
 	if (mode == DkBarrier_Full)
 		m_copy_engine_busy = m_3d_since_full_barrier = false;
@@ -2764,6 +2774,9 @@ bool GSDeviceDK::UploadToImage(GSTextureDK* dst_tex, const DkImageView& view, co
 	const DkCopyBuf copy_src = {src_addr, 0, 0};
 	BeforeCopyEngine();
 	dkCmdBufCopyBufferToImage(m_cmdbuf, &copy_src, &view, &rect, 0);
+#ifndef __SWITCH2__
+	m_image_uploaded = true;
+#endif
 	// Don't drain the pipeline per upload
 	if (dst_tex)
 		dst_tex->SetWriteGen(0);
@@ -2813,6 +2826,9 @@ void GSDeviceDK::GenerateImageMipmaps(GSTextureDK* tex, DkImage* image, int widt
 
 		dkCmdBufBlitImage(m_cmdbuf, &src_view, &src_rect, &dst_view, &dst_rect, DkBlitFlag_FilterLinear, 0);
 	}
+#ifndef __SWITCH2__
+	m_image_uploaded = true;
+#endif
 	if (tex)
 		tex->SetWriteGen(0);
 }
@@ -3002,7 +3018,8 @@ u32 GSDeviceDK::SelectTfxVariant(const GSHWDrawConfig& config)
 	const bool simple_sample = (ps.ltf == 0 && ps.aem_fmt == 0 &&
 		ps.region_rect == 0 && ps.adjs == 0 && ps.adjt == 0 && ps.automatic_lod == 0 &&
 		ps.manual_lod == 0 && ps.wms < 2 && ps.wmt < 2 &&
-		ps.replacement_alpha_snap == 0 && ps.native_texel_grid == 0);
+		ps.replacement_alpha_snap == 0 && ps.native_texel_grid == 0 &&
+		ps.sprite_edge_clamp == 0 && ps.sprite_ramp == 0);
 
 	// Feedback draws bind RtSampler, so they can use the feedback variants
 	if (config.require_one_barrier || config.require_full_barrier)
