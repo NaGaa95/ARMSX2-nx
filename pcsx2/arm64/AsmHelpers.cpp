@@ -262,6 +262,18 @@ void ArmCodePatchFlusher::Note(const void* site)
 	m_lines.push_back(line);
 }
 
+#ifdef __SWITCH2__
+ArmCodePublishScope::ArmCodePublishScope()
+{
+	nx2JitBatchBegin();
+}
+
+ArmCodePublishScope::~ArmCodePublishScope()
+{
+	nx2JitBatchEnd();
+}
+#endif
+
 void ArmCodePatchFlusher::Finish()
 {
 	if (m_lines.empty())
@@ -283,9 +295,7 @@ void ArmCodePatchFlusher::Finish()
 	constexpr uintptr_t kMaxGap = 4096;
 #endif
 
-#ifdef __SWITCH2__
-	nx2JitBatchBegin();
-#endif
+	const ArmCodePublishScope publish_scope;
 	uintptr_t lo = m_lines[0];
 	uintptr_t hi = m_lines[0] + granule;
 	for (size_t i = 1; i < m_lines.size(); i++)
@@ -300,9 +310,6 @@ void ArmCodePatchFlusher::Finish()
 		hi = m_lines[i] + granule;
 	}
 	HostSys::FlushInstructionCache(reinterpret_cast<void*>(lo), static_cast<u32>(hi - lo));
-#ifdef __SWITCH2__
-	nx2JitBatchEnd();
-#endif
 #else
 	// The `dsb ish` between the two loops is required: the clean has to
 	// complete before the invalidate.

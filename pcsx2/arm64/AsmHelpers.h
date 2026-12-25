@@ -159,6 +159,22 @@ public:
 private:
 	std::vector<uintptr_t> m_lines;
 };
+
+// What a recompiler writes in this scope is executable at its end. On the Switch 2 all of it then goes to kaiHEN as one
+// request, instead of one for each flush. Nothing written in the scope may run in it, and a jump out must not skip its end.
+class ArmCodePublishScope
+{
+public:
+#ifdef __SWITCH2__
+	ArmCodePublishScope();
+	~ArmCodePublishScope();
+#else
+	ArmCodePublishScope() {}
+#endif
+
+	ArmCodePublishScope(const ArmCodePublishScope&) = delete;
+	ArmCodePublishScope& operator=(const ArmCodePublishScope&) = delete;
+};
 // In-place patch: overwrite the 4-byte B at `code_address` with a branch to
 // `target`. Used by EE block chaining to rewrite a link site (not tied to the
 // current emit cursor). `code_address` must already hold a single B instruction.

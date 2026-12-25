@@ -18,6 +18,12 @@ namespace HorizonFastmem
 
 	bool HasResumableFaultHandler();
 
+	constexpr size_t LARGE_PAGE_SIZE = 0x200000;
+
+	/// An address on 2 MiB from find, a virtmemFind function (the caller holds the lock). The kernel maps memory that
+	/// starts on 2 MiB too with large pages there: the Cortex-A57 keeps 1024 translations, 4 MiB of small pages.
+	void* FindLargePageAligned(void* (*find)(size_t, size_t), size_t size, size_t guard_size);
+
 	/// Allocates size bytes and moves them into AliasCodeData.
 	u8* CreateSegment(size_t size);
 

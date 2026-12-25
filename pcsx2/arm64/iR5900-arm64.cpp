@@ -4193,6 +4193,8 @@ static void recClear(u32 addr, u32 size)
 	if (!position)
 		return;
 
+	const ArmCodePublishScope publish_scope;
+
 	// No write scope here: the only code writes below are Remove()'s entry
 	// stubs, and those open their own per-site scope (armPatchCodeWord).
 	// SetFnptr/recLUT targets are ordinary heap data. The arena-wide
@@ -4361,8 +4363,8 @@ static const u8* recKeepSourceWords(const void* words, u32 bytes)
 // Self-modifying code detection — generates inline memory comparison checks
 // for blocks in manually-protected pages, and sets up page protection for new pages.
 // Port of x86 memory_protect_recompiled_code(). Returns true when the block
-// got an inline manual SMC check — such blocks are excluded from SL-1 loop
-// residency (the entry check must run every iteration).
+// got an inline manual SMC check that must run every iteration — such blocks
+// are excluded from SL-1 loop residency.
 static bool memory_protect_recompiled_code(u32 startpc, u32 size)
 {
 	u32 inpage_ptr = HWADDR(startpc);
@@ -4463,7 +4465,10 @@ static bool memory_protect_recompiled_code(u32 startpc, u32 size)
 		}
 	}
 
-	return PageType == ProtMode_Manual;
+	// Without write protection (Switch 2) every block in RAM has the check. A loop's head runs again after each
+	// event, which is when anything but the loop writes to memory, and what it changes in itself the EE runs only
+	// after a cache flush: checking there is enough, except for the kernel's pages above.
+	return PageType == ProtMode_Manual && (VTLB_SMC_WRITE_PROTECTION || check_on_entry);
 }
 
 // =====================================================================================================
@@ -5510,6 +5515,7 @@ static void recRecompile(const u32 startpc)
 		s_recompileResetInPlace = true;
 	}
 
+	const ArmCodePublishScope publish_scope;
 	armSetAsmPtr(recPtr, recPtrEnd - recPtr + _64kb, &s_eeConstantPool);
 	armStartBlock();
 	emitCondVeneers();

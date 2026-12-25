@@ -8,6 +8,7 @@
 #include "common/Error.h"
 #include "common/HostSys.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -92,6 +93,71 @@ namespace
 		return Perm_None;
 	}
 
+	// svcSetMemoryPermission changes nothing when the range's pages have more than one permission.
+	Result SetMemoryPermission(uptr addr, size_t size, u32 permission)
+	{
+		Result rc = svcSetMemoryPermission(reinterpret_cast<void*>(addr), size, permission);
+		if (R_SUCCEEDED(rc) || size <= __pagesize)
+			return rc;
+
+		for (const uptr end = addr + size; addr < end;)
+		{
+			MemoryInfo info;
+			u32 page_info;
+			if (R_FAILED(rc = svcQueryMemory(&info, &page_info, addr)))
+				return rc;
+			const uptr block_end = std::min<uptr>(info.addr + info.size, end);
+			if (info.perm != permission &&
+				R_FAILED(rc = svcSetMemoryPermission(reinterpret_cast<void*>(addr), block_end - addr, permission)))
+			{
+				return rc;
+			}
+			addr = block_end;
+		}
+		return 0;
+	}
+
+#ifndef __SWITCH2__
+	// libnx's jitCreate, but with the memory and both views on 2 MiB, so that the code runs from large pages. jitClose
+	// releases it.
+	Result CreateLargePageJit(Jit* jit, size_t size)
+	{
+		if (!envIsSyscallHinted(0x4B) || !envIsSyscallHinted(0x4C)) // svcCreateCodeMemory, svcControlCodeMemory
+			return jitCreate(jit, size);
+
+		*jit = {};
+		jit->type = JitType_CodeMemory;
+		jit->size = size;
+		jit->src_addr = memalign(HorizonFastmem::LARGE_PAGE_SIZE, size);
+		if (!jit->src_addr)
+			return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+
+		const auto map = [jit, size](void** address, CodeMapOperation operation, u32 permission) {
+			virtmemLock();
+			*address = HorizonFastmem::FindLargePageAligned(virtmemFindCodeMemory, size, __pagesize);
+			const Result rc = svcControlCodeMemory(jit->handle, operation, *address, size, permission);
+			virtmemUnlock();
+			return rc;
+		};
+
+		Result rc = svcCreateCodeMemory(&jit->handle, jit->src_addr, size);
+		if (R_SUCCEEDED(rc))
+		{
+			rc = map(&jit->rw_addr, CodeMapOperation_MapOwner, Perm_Rw);
+			if (R_SUCCEEDED(rc))
+			{
+				rc = map(&jit->rx_addr, CodeMapOperation_MapSlave, Perm_Rx);
+				if (R_SUCCEEDED(rc))
+					return rc;
+				svcControlCodeMemory(jit->handle, CodeMapOperation_UnmapOwner, jit->rw_addr, size, 0);
+			}
+			svcCloseHandle(jit->handle);
+		}
+		free(jit->src_addr);
+		return rc;
+	}
+#endif
+
 	AreaBackend GetAreaBackend(u8* base)
 	{
 		std::lock_guard lock(s_area_mutex);
@@ -138,13 +204,13 @@ void HostSys::MemProtect(void* baseaddr, size_t size, const PageProtectionMode& 
 		return;
 	}
 
-	const Result rc = svcSetMemoryPermission(baseaddr, size, HorizonProt(mode));
+	const Result rc = SetMemoryPermission(reinterpret_cast<uptr>(baseaddr), size, HorizonProt(mode));
 	if (R_FAILED(rc))
 	{
 		static bool warned = false;
 		if (!warned)
 		{
-			Console.Warning("HostSys::MemProtect: svcSetMemoryPermission(%p, 0x%zx) failed: 0x%08x; further failures suppressed",
+			Console.Warning("HostSys::MemProtect: svcSetMemoryPermission in (%p, 0x%zx) failed: 0x%08x; further failures suppressed",
 				baseaddr, size, static_cast<u32>(rc));
 			warned = true;
 		}
@@ -365,10 +431,14 @@ u8* SharedMemoryMappingArea::Map(void* file_handle, size_t file_offset, void* ma
 	if (mode.CanExecute())
 	{
 		Jit jit;
+#ifdef __SWITCH2__
 		const Result create_result = jitCreate(&jit, map_size);
+#else
+		const Result create_result = CreateLargePageJit(&jit, map_size);
+#endif
 		if (R_FAILED(create_result))
 		{
-			Console.Error("SharedMemoryMappingArea::Map: jitCreate(%zu) failed: 0x%08x", map_size, create_result);
+			Console.Error("SharedMemoryMappingArea::Map: %zu bytes of code memory failed: 0x%08x", map_size, create_result);
 			return nullptr;
 		}
 #ifndef __SWITCH2__

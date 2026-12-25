@@ -1868,6 +1868,7 @@ static void iopRecRecompile(const u32 startpc)
 	if (recPtr >= recPtrEnd)
 		recResetIOP();
 
+	const ArmCodePublishScope publish_scope;
 	armSetAsmPtr(recPtr, recPtrEnd - recPtr + _64kb, &s_iopConstantPool);
 	armStartBlock();
 	pxAssert(s_loadColdSites.empty() && s_eventColdSites.empty());

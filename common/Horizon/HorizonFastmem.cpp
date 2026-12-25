@@ -4,6 +4,7 @@
 
 #include "common/Horizon/HorizonFastmem.h"
 
+#include "common/BitUtils.h"
 #include "common/Console.h"
 #include "common/Horizon/Horizon.h"
 
@@ -29,7 +30,7 @@ namespace
 	constexpr size_t ARENA_SIZE = 0x100000000ULL;
 	constexpr size_t ARENA_PAGE_COUNT = ARENA_SIZE / PAGE_SIZE;
 	constexpr unsigned LIVE_PAGE_LIMIT = 16384;
-	constexpr size_t FAULT_BATCH_PAGES = 16;
+	constexpr size_t FAULT_BATCH_PAGES = 16; // 64 KiB, one TLB entry when the pages start on a multiple of it
 
 	constexpr u32 ENTRY_EMPTY = std::numeric_limits<u32>::max();
 	constexpr u32 ENTRY_PROTECTED = 0x80000000u;
@@ -543,18 +544,24 @@ const char* GetSupportReason()
 	return GetSupport().reason.data();
 }
 
+void* FindLargePageAligned(void* (*find)(size_t, size_t), size_t size, size_t guard_size)
+{
+	void* const found = find(size + LARGE_PAGE_SIZE, guard_size);
+	return found ? reinterpret_cast<void*>(Common::AlignUpPow2(reinterpret_cast<uptr>(found), LARGE_PAGE_SIZE)) : nullptr;
+}
+
 u8* CreateSegment(size_t size)
 {
 	if (!IsSupported() || size == 0 || (size & (PAGE_SIZE - 1)) != 0)
 		return nullptr;
 
-	void* const backing = memalign(PAGE_SIZE, size);
+	void* const backing = memalign(LARGE_PAGE_SIZE, size);
 	if (!backing)
 		return nullptr;
 	std::memset(backing, 0, size);
 
 	virtmemLock();
-	void* const canonical = virtmemFindCodeMemory(size, PAGE_SIZE);
+	void* const canonical = FindLargePageAligned(virtmemFindCodeMemory, size, PAGE_SIZE);
 	VirtmemReservation* const reservation =
 		canonical ? virtmemAddReservation(canonical, size) : nullptr;
 	virtmemUnlock();
@@ -632,7 +639,7 @@ u8* CreateArena(size_t size)
 	std::fill_n(reverse_heads, segment_page_count, REVERSE_END);
 
 	virtmemLock();
-	void* const base = virtmemFindAslr(size, 0);
+	void* const base = FindLargePageAligned(virtmemFindAslr, size, 0);
 	VirtmemReservation* const reservation = base ? virtmemAddReservation(base, size) : nullptr;
 	virtmemUnlock();
 	if (!reservation)
@@ -851,26 +858,29 @@ bool ResolveFault(uptr addr)
 		return false;
 	}
 
-	const size_t available = LIVE_PAGE_LIMIT - s_arena.live_pages;
-	size_t count = 1;
-	while (count < FAULT_BATCH_PAGES && count < available &&
-		first + count < s_arena.size / PAGE_SIZE)
+	// The pages around the fault's in its batch, as far as they can be mapped with it.
+	const auto can_join = [&](size_t page) {
+		const u32 other = LoadEntry(page);
+		Segment* other_segment;
+		size_t other_source_page;
+		return other != ENTRY_EMPTY && (other & ENTRY_LAZY) && !(other & ENTRY_PROTECTED) &&
+			   EntrySourcePageLocked(other, &other_segment, &other_source_page) && other_segment == segment &&
+			   other_source_page + first == source_page + page;
+	};
+	size_t begin = first;
+	size_t end = first + 1;
+	if (LIVE_PAGE_LIMIT - s_arena.live_pages >= FAULT_BATCH_PAGES)
 	{
-		const u32 next = LoadEntry(first + count);
-		Segment* next_segment;
-		size_t next_source_page;
-		if (next == ENTRY_EMPTY || !(next & ENTRY_LAZY) || (next & ENTRY_PROTECTED) ||
-			!EntrySourcePageLocked(next, &next_segment, &next_source_page) ||
-			next_segment != segment || next_source_page != source_page + count)
-		{
-			break;
-		}
-		count++;
+		const size_t batch = first & ~(FAULT_BATCH_PAGES - 1);
+		while (begin > batch && can_join(begin - 1))
+			begin--;
+		while (end < batch + FAULT_BATCH_PAGES && can_join(end))
+			end++;
 	}
 
-	if (MapRunLocked(first, count, source_page))
+	if (MapRunLocked(begin, end - begin, source_page - (first - begin)))
 		return true;
-	return count > 1 && MapRunLocked(first, 1, source_page);
+	return end - begin > 1 && MapRunLocked(first, 1, source_page);
 }
 
 void DestroySegment(u8* canonical)
