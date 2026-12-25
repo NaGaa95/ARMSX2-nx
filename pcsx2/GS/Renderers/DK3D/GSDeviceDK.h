@@ -77,6 +77,9 @@ public:
 	// Record a buffer to image copy into the current frame command buffer
 	bool UploadToImage(GSTextureDK* dst, const DkImageView& view, const DkImageRect& rect, const void* data,
 		u32 src_pitch, u32 upload_pitch, u32 num_rows);
+	// Where a mapped texture is written before its upload
+	std::unique_ptr<u8[]> AcquireMapBuffer(u32 size);
+	void ReleaseMapBuffer(std::unique_ptr<u8[]> buffer, u32 size);
 	// Record a mip-chain downsample into the current frame command buffer
 	void GenerateImageMipmaps(GSTextureDK* tex, DkImage* image, int width, int height, int levels);
 
@@ -391,6 +394,8 @@ private:
 	// Texture upload staging ring
 	DkMemBlock m_staging_memblock = nullptr;
 	u32 m_staging_offset = 0;
+	// MAP_BUFFER_SIZE bytes for the next texture to be mapped
+	std::unique_ptr<u8[]> m_map_buffer;
 
 	// Free-list of destroyed texture/readback memblocks
 	std::vector<PooledMemBlock> m_memblock_pool;

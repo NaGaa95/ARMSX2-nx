@@ -42,12 +42,17 @@
 namespace
 {
 	constexpr u32 CMDBUF_SIZE = 16 * 1024 * 1024;
+	// The queue's own commands. A compute dispatch puts about 1 KiB there: frame generation fills the default 64 KiB several
+	// times a frame, and each time the driver waits for the GPU.
+	constexpr u32 QUEUE_CMDMEM_SIZE = 1024 * 1024;
 	constexpr u32 CODE_MEMSIZE = 256 * 1024;
 	constexpr u32 VERTEX_BUFFER_SIZE = 16 * 1024 * 1024;
 	constexpr u32 INDEX_BUFFER_SIZE = 8 * 1024 * 1024;
 	constexpr u32 UNIFORM_BUFFER_SIZE = 8 * 1024 * 1024;
 	// Holds a whole frame's texture uploads
 	constexpr u32 STAGING_BUFFER_SIZE = 16 * 1024 * 1024;
+	// The PS2's largest texture, 1024x1024
+	constexpr u32 MAP_BUFFER_SIZE = 4 * 1024 * 1024;
 	// Source base alignment for buffer to image copies
 	constexpr u32 STAGING_ALIGNMENT = 256;
 
@@ -352,29 +357,13 @@ public:
 	bool IsValid() const { return m_code != nullptr; }
 
 	// The specialised shader for this selector, or null until it is ready (the first call queues it).
-	const DkShader* Get(const DKTfxSelector& sel)
+	const DkShader* Get(const GSHWDrawConfig::PSSelector& ps, bool has_tex)
 	{
-		u32 values[NUM_SEL];
-		std::memcpy(values, &sel, sizeof(values));
-		Key key;
-		for (u32 i = 0; i < NUM_SEL; i++)
-		{
-			if (values[i] > 0xFF)
-				return nullptr;
-			key.v[i] = static_cast<u8>(values[i]);
-		}
-
-		const auto [it, inserted] = m_entries.try_emplace(key);
-		if (inserted)
-		{
-			{
-				std::lock_guard lock(m_mutex);
-				m_queue.push_back(key);
-			}
-			m_cv.notify_one();
-			return nullptr;
-		}
-		return (it->second.state == State::Ready) ? &it->second.shader : nullptr;
+		const u64 hash = (ps.key_lo ^ (ps.key_hi * 0x9E3779B97F4A7C15ull) ^ static_cast<u64>(has_tex)) * 0x9E3779B97F4A7C15ull;
+		Recent& recent = m_recent[hash >> 56];
+		if (!recent.entry || recent.key_lo != ps.key_lo || recent.key_hi != ps.key_hi || recent.has_tex != has_tex)
+			recent = {ps.key_lo, ps.key_hi, &Find(MakeTfxSelector(ps, has_tex)), has_tex};
+		return (recent.entry->state == State::Ready) ? &recent.entry->shader : nullptr;
 	}
 
 	// Puts the shaders the worker finished into code memory. True when any were: the caller invalidates the shader cache
@@ -435,11 +424,37 @@ private:
 		State state = State::Pending;
 		DkShader shader{};
 	};
+	struct Recent
+	{
+		u64 key_lo, key_hi;
+		Entry* entry;
+		bool has_tex;
+	};
 	struct Result
 	{
 		Key key;
 		std::vector<u8> dksh;
 	};
+
+	Entry& Find(const DKTfxSelector& sel)
+	{
+		u32 values[NUM_SEL];
+		std::memcpy(values, &sel, sizeof(values));
+		Key key;
+		for (u32 i = 0; i < NUM_SEL; i++)
+			key.v[i] = static_cast<u8>(values[i]); // (a few bits each)
+
+		const auto [it, inserted] = m_entries.try_emplace(key);
+		if (inserted)
+		{
+			{
+				std::lock_guard lock(m_mutex);
+				m_queue.push_back(key);
+			}
+			m_cv.notify_one();
+		}
+		return it->second;
+	}
 
 	// File: magic, version, source hash, DKSH size, the key, then the DKSH.
 	static constexpr size_t FILE_HEADER_SIZE = 4 + 4 + 8 + 4 + NUM_SEL;
@@ -600,6 +615,8 @@ private:
 	u32 m_code_offset = 0;
 	bool m_code_full_logged = false;
 	std::unordered_map<Key, Entry, KeyHash> m_entries; // GS thread
+	// The entries of the last draws, by their hash: m_entries is only asked about a draw whose selector is not here.
+	std::array<Recent, 256> m_recent{};
 
 	std::string m_source; // tfx_fsh.glsl after its #version line
 	u64 m_source_hash = 0;
@@ -762,6 +779,8 @@ bool GSDeviceDK::CreateDeviceObjects()
 	DkQueueMaker queue_maker;
 	dkQueueMakerDefaults(&queue_maker, m_device);
 	queue_maker.flags = DkQueueFlags_Graphics | DkQueueFlags_Compute;
+	queue_maker.commandMemorySize = QUEUE_CMDMEM_SIZE;
+	queue_maker.flushThreshold = QUEUE_CMDMEM_SIZE / 8;
 #ifdef __SWITCH2__
 	// No Zcull: its tile depth goes stale when a shader or a copy writes the depth, so whole tiles of later depth tests
 	// go wrong (Dark Cloud 2's lighting). The Switch keeps it and steps around those writes: SetZcullForDraw.
@@ -819,6 +838,10 @@ bool GSDeviceDK::CreateDeviceObjects()
 	// Allow GSRendererHW to use software blending
 	m_features.texture_barrier = true;
 	m_features.present_from_back_thread = true;
+	m_features.provoking_vertex_last = true; // dkRasterizerStateDefaults
+	// Block-compressed replacement textures
+	m_features.dxt_textures = true;
+	m_features.bptc_textures = true;
 
 	Horizon::Breadcrumb("DK3D: LoadShaders");
 	LoadShaders();
@@ -2749,6 +2772,19 @@ bool GSDeviceDK::UploadToImage(GSTextureDK* dst_tex, const DkImageView& view, co
 	return true;
 }
 
+std::unique_ptr<u8[]> GSDeviceDK::AcquireMapBuffer(u32 size)
+{
+	if (m_map_buffer && size <= MAP_BUFFER_SIZE)
+		return std::move(m_map_buffer);
+	return std::make_unique_for_overwrite<u8[]>(std::max(size, MAP_BUFFER_SIZE));
+}
+
+void GSDeviceDK::ReleaseMapBuffer(std::unique_ptr<u8[]> buffer, u32 size)
+{
+	if (size <= MAP_BUFFER_SIZE)
+		m_map_buffer = std::move(buffer);
+}
+
 void GSDeviceDK::GenerateImageMipmaps(GSTextureDK* tex, DkImage* image, int width, int height, int levels)
 {
 	if (levels <= 1)
@@ -3142,11 +3178,11 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 	const GSHWDrawConfig::VSExpand vs_expand = config.vs.expand;
 	if (m_tfx_cache && m_tfx_cache->InstallReady())
 		IssueBarrier(DkBarrier_None, DkInvalidateFlags_Shader);
-	const auto pick_fsh = [&](const DKTfxSelector& sel) -> const DkShader* {
-		const DkShader* const specialised = m_tfx_cache ? m_tfx_cache->Get(sel) : nullptr;
+	const auto pick_fsh = [&](const GSHWDrawConfig::PSSelector& ps) -> const DkShader* {
+		const DkShader* const specialised = m_tfx_cache ? m_tfx_cache->Get(ps, tex != nullptr) : nullptr;
 		return specialised ? specialised : &m_tfx_fsh[tfx_variant];
 	};
-	const DkShader* const main_fsh = pick_fsh(MakeTfxSelector(config.ps, tex != nullptr));
+	const DkShader* const main_fsh = pick_fsh(config.ps);
 	ReserveImageDescriptors(4);
 
 	const auto bind_fsh = [&](const DkShader* fsh) {
@@ -3340,11 +3376,11 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 	if (config.blend_multi_pass.enable)
 	{
 		bind_blend(config.blend_multi_pass.blend, false);
-		DKTfxSelector mp_sel = make_selector(config.ps);
-		mp_sel.blend_hw = config.blend_multi_pass.blend_hw;
-		mp_sel.dither = config.blend_multi_pass.dither;
-		bind_selector(mp_sel);
-		bind_fsh(pick_fsh(mp_sel));
+		GSHWDrawConfig::PSSelector mp_ps = config.ps;
+		mp_ps.blend_hw = config.blend_multi_pass.blend_hw;
+		mp_ps.dither = config.blend_multi_pass.dither;
+		bind_selector(make_selector(mp_ps));
+		bind_fsh(pick_fsh(mp_ps));
 		WaitForCopyEngine();
 		dkCmdBufDrawIndexed(m_cmdbuf, primitive, config.nindices, 1, 0, 0, 0);
 		g_perfmon.Put(GSPerfMon::DrawCalls, 1);
@@ -3361,9 +3397,8 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 		bind_color_mask(config.alpha_second_pass.colormask.wrgba, false);
 		bind_depth(config.alpha_second_pass.depth, false);
 		bind_blend(config.blend, false);
-		const DKTfxSelector second_sel = make_selector(config.alpha_second_pass.ps);
-		bind_selector(second_sel);
-		bind_fsh(pick_fsh(second_sel));
+		bind_selector(make_selector(config.alpha_second_pass.ps));
+		bind_fsh(pick_fsh(config.alpha_second_pass.ps));
 		SendHWDraw(config, primitive, config.alpha_second_pass.require_one_barrier,
 			config.alpha_second_pass.require_full_barrier);
 	}

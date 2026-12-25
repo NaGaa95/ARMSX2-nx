@@ -203,8 +203,7 @@ bool GSTextureDK::DoMap(GSMap& m, const GSVector4i* r, int layer)
 		return false;
 
 	const u32 pitch = CalcUploadPitch(static_cast<u32>(width));
-	const u32 rows = IsCompressedFormat() ? (static_cast<u32>(height) + 3) / 4 : static_cast<u32>(height);
-	m_map_buffer = std::make_unique<u8[]>(static_cast<size_t>(pitch) * rows);
+	m_map_buffer = m_device_dk->AcquireMapBuffer(CalcUploadSize(static_cast<u32>(height), pitch));
 	m_map_area = area;
 	m_map_level = layer;
 	m.bits = m_map_buffer.get();
@@ -219,7 +218,7 @@ void GSTextureDK::Unmap()
 
 	const u32 pitch = CalcUploadPitch(static_cast<u32>(m_map_area.z - m_map_area.x));
 	DoUpdate(m_map_area, m_map_buffer.get(), static_cast<int>(pitch), m_map_level);
-	m_map_buffer.reset();
+	m_device_dk->ReleaseMapBuffer(std::move(m_map_buffer), CalcUploadSize(static_cast<u32>(m_map_area.w - m_map_area.y), pitch));
 }
 
 void GSTextureDK::GenerateMipmap()
