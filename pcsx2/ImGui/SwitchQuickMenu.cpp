@@ -324,7 +324,7 @@ namespace
 
 	bool MatchesBackend(const Opt& option)
 	{
-		return !option.renderer || ReadSetting(RENDERER_KEY, "18") == option.renderer;
+		return IsForRenderer(option, ReadSetting(RENDERER_KEY, "18"));
 	}
 
 	bool HasExtension(std::string_view path, std::string_view extensions)

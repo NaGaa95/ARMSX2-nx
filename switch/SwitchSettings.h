@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string_view>
 
 // The settings the launcher and the cores' quick menu show, one table for both. Keys are PCSX2's ([Section] Key as
 // "Section/Key"), written into inis/PCSX2.ini at launch. The Wrapper/ keys stay in the launcher: the renderer picks the
@@ -30,10 +31,17 @@ struct Opt {
   const char *suffix;
   // In the quick menu too (false: the launcher only, for what needs a restart or a file picker).
   bool live = true;
-  // Only for this renderer ("18" Drako3D, "14" Vulkan).
+  // Only for this renderer ("18" Drako3D, "14" Vulkan), or for all others ("!18").
   const char *renderer = nullptr;
   const char *extension = nullptr;
 };
+// Whether the setting does something with this renderer (a value of RENDERER_KEY).
+constexpr bool IsForRenderer(const Opt &option, std::string_view renderer)
+{
+  if (!option.renderer) return true;
+  const std::string_view only = option.renderer;
+  return only[0] == '!' ? renderer != only.substr(1) : renderer == only;
+}
 #define O_CHOICE(l,k,c,d)      { l, k, OT_CHOICE, c, (int)(sizeof(c)/sizeof(*c)), 0,0,0, d, 0, nullptr, nullptr, 1, nullptr }
 #define O_RANGE(l,k,lo,hi,s,d) { l, k, OT_RANGE,  nullptr,0, lo,hi,s, d, 0, nullptr, nullptr, 1, nullptr }
 #define O_SCALED_RANGE(l,k,lo,hi,s,d,m,u) { l, k, OT_SCALED_RANGE, nullptr,0, lo,hi,s, d, 0, nullptr, nullptr, m, u }
@@ -51,6 +59,8 @@ struct Opt {
 #define O_FILE(l,k,d,x) O_FILEG(l,k,d,x,nullptr,nullptr)
 #define O_RENDERER(l,k,c,d,r,gk,go) { l, k, OT_CHOICE, c, (int)(sizeof(c)/sizeof(*c)), 0,0,0, d, 0, gk, go, 1, nullptr, true, r }
 #define O_VK(l,k,d) O_RENDERER(l,k,C_bool,d,"14",nullptr,nullptr)
+#define O_NOT_DK(l,k,c,d) O_RENDERER(l,k,c,d,"!18",nullptr,nullptr)
+#define O_NOT_DK_RANGEG(l,k,lo,hi,s,d,gk,go) { l, k, OT_RANGE, nullptr,0, lo,hi,s, d, 0, gk, go, 1, nullptr, true, "!18" }
 #define O_HW_FIX(l,k,c,d) O_CHOICEG(l,k,c,d,GS_FIXES_KEY,"false")
 #define O_HW_RANGE(l,k,lo,hi,d) O_RANGEG(l,k,lo,hi,1,d,GS_FIXES_KEY,"false")
 
@@ -229,7 +239,7 @@ inline constexpr Opt S_display[] = {
   O_BOOL("FMV comb filter", "EmuCore/GS/movie_comb_deinterlace", "false"),
   O_CHOICE("Display filtering", "EmuCore/GS/linear_present_mode", C_present, "1"),
   O_BOOL("Integer scaling", "EmuCore/GS/IntegerScaling", "false"),
-  O_CHOICE("Rotation", "EmuCore/GS/DisplayRotation", C_rotation, "0"),
+  O_NOT_DK("Rotation", "EmuCore/GS/DisplayRotation", C_rotation, "0"),
   O_BOOL("Anti-blur", "EmuCore/GS/pcrtc_antiblur", "true"),
   O_BOOL("Screen offsets", "EmuCore/GS/pcrtc_offsets", "false"),
   O_BOOL("Show overscan", "EmuCore/GS/pcrtc_overscan", "false"),
@@ -267,7 +277,7 @@ inline constexpr Opt S_enhance[] = {
   O_CHOICE("Dithering",        "EmuCore/GS/dithering_ps2", C_dither, "2"),
   O_CHOICE("Trilinear filtering", "EmuCore/GS/TriFilter", C_trifilter, "-1"),
   O_BOOL("Mipmapping",       "EmuCore/GS/hw_mipmap", "true"),
-  O_BOOL("PS2 antialiasing (AA1)", "EmuCore/GS/HWAA1", "false"),
+  O_NOT_DK("PS2 antialiasing (AA1)", "EmuCore/GS/HWAA1", C_bool, "false"),
   O_BOOL("Accurate alpha test", "EmuCore/GS/HWAccurateAlphaTest", "false"),
   O_VK("Raster order views", "EmuCore/GS/HWROV", "false"),
   O_SUB("Advanced graphics", SCR_GS_ADVANCED),
@@ -278,8 +288,8 @@ inline constexpr Opt S_post[] = {
   O_CHOICE("CAS sharpening",   "EmuCore/GS/CASMode", C_cas, "0"),
   O_RANGEG("CAS strength",     "EmuCore/GS/CASSharpness", 0, 100, 5, "50", "EmuCore/GS/CASMode", "0"),
   O_RENDERER("Output upscaler", "EmuCore/GS/Upscaler", C_upscaler, "0", "14", nullptr, nullptr),
-  O_RANGEG("FSR sharpness", "EmuCore/GS/FSRSharpness", 0, 100, 5, "50", "EmuCore/GS/Upscaler", "0"),
-  O_RANGEG("SGSR sharpness", "EmuCore/GS/SGSRSharpness", 0, 100, 5, "100", "EmuCore/GS/Upscaler", "0"),
+  O_NOT_DK_RANGEG("FSR sharpness", "EmuCore/GS/FSRSharpness", 0, 100, 5, "50", "EmuCore/GS/Upscaler", "0"),
+  O_NOT_DK_RANGEG("SGSR sharpness", "EmuCore/GS/SGSRSharpness", 0, 100, 5, "100", "EmuCore/GS/Upscaler", "0"),
   O_BOOL("Shade boost",      "EmuCore/GS/ShadeBoost", "false"),
   O_RANGEG("Brightness", "EmuCore/GS/ShadeBoost_Brightness", 1, 100, 1, "50", "EmuCore/GS/ShadeBoost", "false"),
   O_RANGEG("Contrast", "EmuCore/GS/ShadeBoost_Contrast", 1, 100, 1, "50", "EmuCore/GS/ShadeBoost", "false"),
@@ -301,8 +311,8 @@ inline constexpr Opt S_gs_advanced[] = {
   O_CHOICE("GS multithreading", GS_BACK_THREAD_KEY, C_threadChoice, "0"),
   O_BOOLG("Run the GS back thread on its own core", "EmuCore/GS/GSBackThreadUseCore3", "false", GS_BACK_THREAD_KEY, "2"),
   O_RENDERER("Present from the GS back thread", "EmuCore/GS/GSBackThreadQueueVsync", C_bool, "true", "18", GS_BACK_THREAD_KEY, "2"),
-  O_CHOICE("Texture barriers", "EmuCore/GS/OverrideTextureBarriers", C_barrier, "-1"),
-  O_CHOICE("Depth feedback", "EmuCore/GS/DepthFeedbackMode", C_depth_feedback, "1"),
+  O_NOT_DK("Texture barriers", "EmuCore/GS/OverrideTextureBarriers", C_barrier, "-1"),
+  O_NOT_DK("Depth feedback", "EmuCore/GS/DepthFeedbackMode", C_depth_feedback, "1"),
   O_BOOL("Coalesce render passes", "EmuCore/GS/CoalesceRenderPasses", "false"),
   O_VK("Precompile pipelines", "EmuCore/GS/PrecompilePipelines", "true"),
   O_VK("Disable framebuffer fetch", "EmuCore/GS/DisableFramebufferFetch", "false"),
@@ -340,7 +350,7 @@ inline constexpr Opt S_gs_fixes[] = {
   O_HW_FIX("Merge post-processing sprites", "EmuCore/GS/UserHacks_merge_pp_sprite", C_bool, "false"),
   O_HW_FIX("Force even sprite position", "EmuCore/GS/UserHacks_ForceEvenSpritePosition", C_bool, "false"),
   O_HW_FIX("Native palette draws", "EmuCore/GS/UserHacks_NativePaletteDraw", C_bool, "false"),
-  O_HW_FIX("Native counter draws", "EmuCore/GS/UserHacks_NativeCounterDraws", C_bool, "false"),
+  O_RENDERER("Native counter draws", "EmuCore/GS/UserHacks_NativeCounterDraws", C_bool, "false", "!18", GS_FIXES_KEY, "false"),
 };
 // audren and audout play stereo only, so no surround choice. The backend is chosen at boot.
 inline constexpr char AUDIO_BACKEND_KEY[] = "SPU2/Output/Backend";
@@ -710,6 +720,8 @@ inline constexpr Screen g_screens[SCR_COUNT] = {
 #undef O_FILE
 #undef O_RENDERER
 #undef O_VK
+#undef O_NOT_DK
+#undef O_NOT_DK_RANGEG
 #undef O_HW_FIX
 #undef O_HW_RANGE
 } // namespace SwitchSettings

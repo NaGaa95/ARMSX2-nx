@@ -22,6 +22,7 @@
 #include "switch/lsfg/deko3d/UamBridge.h"
 
 #include <algorithm>
+#include <bit>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdio>
@@ -45,7 +46,7 @@ namespace
 	// The queue's own commands. A compute dispatch puts about 1 KiB there: frame generation fills the default 64 KiB several
 	// times a frame, and each time the driver waits for the GPU.
 	constexpr u32 QUEUE_CMDMEM_SIZE = 1024 * 1024;
-	constexpr u32 CODE_MEMSIZE = 256 * 1024;
+	constexpr u32 CODE_MEMSIZE = 512 * 1024;
 	constexpr u32 VERTEX_BUFFER_SIZE = 16 * 1024 * 1024;
 	constexpr u32 INDEX_BUFFER_SIZE = 8 * 1024 * 1024;
 	constexpr u32 UNIFORM_BUFFER_SIZE = 8 * 1024 * 1024;
@@ -892,28 +893,37 @@ bool GSDeviceDK::CreateDeviceObjects()
 
 bool GSDeviceDK::SetupSamplers()
 {
-	// tau/tav select REPEAT vs CLAMP per axis.
-	DkSamplerDescriptor descriptors[NUM_SAMPLERS];
+	// (samplers never change)
+	DkSamplerDescriptor* const descriptors = static_cast<DkSamplerDescriptor*>(dkMemBlockGetCpuAddr(m_sampler_memblock));
 	for (unsigned i = 0; i < NUM_SAMPLERS; i++)
 	{
-		const bool biln = (i & 4) != 0;
-		const bool tau = (i & 2) != 0;
-		const bool tav = (i & 1) != 0;
+		const GSHWDrawConfig::SamplerSelector ss(static_cast<u8>(i & ((1u << SAMPLER_ANISO_SHIFT) - 1)));
 
 		DkSampler sampler;
 		dkSamplerDefaults(&sampler);
-		sampler.minFilter = biln ? DkFilter_Linear : DkFilter_Nearest;
-		sampler.magFilter = biln ? DkFilter_Linear : DkFilter_Nearest;
-		sampler.mipFilter = DkMipFilter_Linear;
-		sampler.wrapMode[0] = tau ? DkWrapMode_Repeat : DkWrapMode_ClampToEdge;
-		sampler.wrapMode[1] = tav ? DkWrapMode_Repeat : DkWrapMode_ClampToEdge;
+		sampler.minFilter = ss.IsMinFilterLinear() ? DkFilter_Linear : DkFilter_Nearest;
+		sampler.magFilter = ss.IsMagFilterLinear() ? DkFilter_Linear : DkFilter_Nearest;
+		sampler.mipFilter = ss.IsMipFilterLinear() ? DkMipFilter_Linear : DkMipFilter_Nearest;
+		// (above 0, so that the GPU still tells minification from magnification)
+		if (ss.lodclamp || !ss.UseMipmapFiltering())
+			sampler.lodClampMax = 0.25f;
+		sampler.wrapMode[0] = ss.tau ? DkWrapMode_Repeat : DkWrapMode_ClampToEdge;
+		sampler.wrapMode[1] = ss.tav ? DkWrapMode_Repeat : DkWrapMode_ClampToEdge;
 		sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
-		dkSamplerDescriptorInitialize(&descriptors[i], &sampler);
-	}
+		sampler.maxAnisotropy = static_cast<float>(1u << (i >> SAMPLER_ANISO_SHIFT));
 
-	// Samplers never change
-	std::memcpy(dkMemBlockGetCpuAddr(m_sampler_memblock), descriptors, sizeof(descriptors));
+		DkSamplerDescriptor descriptor;
+		dkSamplerDescriptorInitialize(&descriptor, &sampler);
+		std::memcpy(&descriptors[i], &descriptor, sizeof(descriptor));
+	}
 	return true;
+}
+
+u32 GSDeviceDK::GetSamplerSlot(const GSHWDrawConfig& config)
+{
+	// The renderer asks for anisotropy (sw_aniso) on draws whose shader lets the GPU choose the mipmap (automatic_lod),
+	// and the sampler does the rest.
+	return config.sampler.key | ((std::bit_width(std::max<u32>(config.ps.sw_aniso, 1)) - 1) << SAMPLER_ANISO_SHIFT);
 }
 
 void GSDeviceDK::IssueBarrier(DkBarrier mode, u32 invalidate_flags)
@@ -1462,6 +1472,22 @@ bool GSDeviceDK::LoadShaders()
 		Console.WriteLn("DK3D: post-process shaders loaded.");
 	else
 		Console.Warning("DK3D: post-process shaders missing. Enhancements won't work properly.");
+
+	const auto load_present = [&](PresentShader shader, const char* path) {
+		return load_one(m_present_fsh[static_cast<u32>(shader)], path);
+	};
+	m_present_shaders_ok = load_present(PresentShader::SCANLINE, "romfs:/shaders/present_scanlines_fsh.dksh") &&
+						   load_present(PresentShader::DIAGONAL_FILTER, "romfs:/shaders/present_diagonal_fsh.dksh") &&
+						   load_present(PresentShader::TRIANGULAR_FILTER, "romfs:/shaders/present_triangular_fsh.dksh") &&
+						   load_present(PresentShader::COMPLEX_FILTER, "romfs:/shaders/present_wave_fsh.dksh") &&
+						   load_present(PresentShader::LOTTES_FILTER, "romfs:/shaders/present_lottes_fsh.dksh") &&
+						   load_present(PresentShader::SUPERSAMPLE_4xRGSS, "romfs:/shaders/present_4xrgss_fsh.dksh") &&
+						   load_present(PresentShader::SUPERSAMPLE_AUTO, "romfs:/shaders/present_nxagss_fsh.dksh");
+
+	if (m_present_shaders_ok)
+		Console.WriteLn("DK3D: TV shaders loaded.");
+	else
+		Console.Warning("DK3D: TV shaders missing. The picture is shown without them.");
 
 	m_imgui_shaders_ok = load_one(m_imgui_vsh, "romfs:/shaders/imgui_vsh.dksh") &&
 						 load_one(m_imgui_fsh, "romfs:/shaders/imgui_fsh.dksh");
@@ -2923,8 +2949,13 @@ void GSDeviceDK::PresentRect(GSTexture* sTex, const GSVector4& sRect, const GSVe
 	Filter filter)
 {
 #ifdef __SWITCH__
-	DoStretchRectImpl(static_cast<GSTextureDK*>(sTex), sRect, nullptr, dRect, &m_copy_fsh,
-		filter == Filter::Biln);
+	const bool tv_shader = (shader != PresentShader::COPY && m_present_shaders_ok);
+	DisplayConstantBuffer cb;
+	cb.SetSource(sRect, sTex->GetSize());
+	cb.SetTarget(dRect, GSVector2i(m_present_width, m_present_height));
+	DoStretchRectImpl(static_cast<GSTextureDK*>(sTex), sRect, nullptr, dRect,
+		tv_shader ? &m_present_fsh[static_cast<u32>(shader)] : &m_copy_fsh, filter == Filter::Biln,
+		tv_shader ? &cb : nullptr, sizeof(cb));
 #endif
 }
 
@@ -3315,8 +3346,7 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 	bind_color_mask(config.colormask.wrgba, force_state);
 	bind_depth(config.depth, force_state);
 
-	const u32 sampler_slot = (config.sampler.biln ? SAMPLER_LINEAR : SAMPLER_POINT) |
-							 (config.sampler.tau ? 2u : 0u) | (config.sampler.tav ? 1u : 0u);
+	const u32 sampler_slot = GetSamplerSlot(config);
 	// Reuse the prior draw's tex/pal binding when nothing changed
 	if (!m_hw_tex_valid || m_hw_last_tex != tex || m_hw_last_pal != pal || m_hw_last_sampler != sampler_slot)
 	{
@@ -3665,8 +3695,7 @@ GSTextureDK* GSDeviceDK::SetupPrimitiveTrackingDATE(GSHWDrawConfig& config)
 	GSTextureDK* const pal = static_cast<GSTextureDK*>(config.pal);
 	if (tex)
 		CommitClear(tex);
-	const u32 sampler_slot = (config.sampler.biln ? SAMPLER_LINEAR : SAMPLER_POINT) |
-							 (config.sampler.tau ? 2u : 0u) | (config.sampler.tav ? 1u : 0u);
+	const u32 sampler_slot = GetSamplerSlot(config);
 	DkResHandle handles[2];
 	handles[0] = tex ? dkMakeTextureHandle(PushImage(tex), sampler_slot) : dkMakeTextureHandle(0, SAMPLER_POINT);
 	handles[1] = pal ? dkMakeTextureHandle(PushImage(pal), SAMPLER_POINT) : dkMakeTextureHandle(0, SAMPLER_POINT);

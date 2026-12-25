@@ -131,9 +131,12 @@ private:
 	static constexpr unsigned NUM_FRAMEBUFFERS = 3;
 	static constexpr unsigned NUM_FRAMES_IN_FLIGHT = 3;
 	static constexpr unsigned NUM_IMAGE_DESCRIPTORS = 8192;
+	// A sampler's slot: the key of a SamplerSelector, and the anisotropy as a power of two above it. The other passes use
+	// these two, which clamp.
 	static constexpr unsigned SAMPLER_POINT = 0;
 	static constexpr unsigned SAMPLER_LINEAR = 4;
-	static constexpr unsigned NUM_SAMPLERS = 8;
+	static constexpr unsigned SAMPLER_ANISO_SHIFT = 7;
+	static constexpr unsigned NUM_SAMPLERS = 5 << SAMPLER_ANISO_SHIFT; // 1x to 16x
 	static constexpr u64 MEMBLOCK_POOL_MAX_BYTES = 64 * 1024 * 1024;
 
 	bool CreateDeviceObjects();
@@ -143,6 +146,7 @@ private:
 	void DestroySwapchain();
 	bool LoadShaders();
 	bool SetupSamplers();
+	static u32 GetSamplerSlot(const GSHWDrawConfig& config);
 	void BeginFrameIfNeeded();
 	void SubmitFrame();
 	// The frame's commands to the queue, then its fence.
@@ -364,6 +368,8 @@ private:
 	DkShader m_merge_fsh{};
 	DkShader m_yuv_fsh{};
 	bool m_postprocess_shaders_ok = false;
+	DkShader m_present_fsh[static_cast<u32>(PresentShader::Count)]{}; // the TV shaders (COPY is m_copy_fsh)
+	bool m_present_shaders_ok = false;
 
 	// ImGui
 	DkShader m_imgui_vsh{};

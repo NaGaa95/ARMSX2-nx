@@ -9,7 +9,7 @@ layout(binding = 0) uniform sampler2D samp0;
 
 layout(std140, binding = 0) uniform cb0
 {
-	vec4 params; // x: brightness, y: contrast, z: saturation
+	vec4 params; // x: brightness, y: contrast, z: saturation, w: gamma
 };
 
 vec4 ContrastSaturationBrightness(vec4 color)
@@ -31,7 +31,7 @@ vec4 ContrastSaturationBrightness(vec4 color)
 	vec3 satColor = mix(intensity, brtColor, sat);
 	vec3 conColor = mix(AvgLumin, satColor, con);
 
-	color.rgb = conColor;
+	color.rgb = pow(conColor, vec3(1.0 / params.w));
 	return color;
 }
 

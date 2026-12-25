@@ -3367,7 +3367,7 @@ static bool statusRowOk([[maybe_unused]] const Opt &o) {
 }
 
 static bool optEnabled(const Opt &o) {
-  if(o.renderer&&strcmp(iniGet(RENDERER_KEY,"18"),o.renderer)!=0) return false;
+  if(!IsForRenderer(o,iniGet(RENDERER_KEY,"18"))) return false;
   // Frame generation's own settings wait for the DLL.
   if(o.key&&o.gateKey&&!strcmp(o.gateKey,FRAMEGEN_KEY)&&!lsfgDllInstalled()) return false;
   if(!o.gateKey) return true;

@@ -346,7 +346,9 @@ GSVector2i GSDevice::GetPresentationSize() const
 {
 	const s32 w = GetWindowWidth();
 	const s32 h = GetWindowHeight();
-	return (GSConfig.Rotation == DisplayRotation::Rot90 || GSConfig.Rotation == DisplayRotation::Rot270)
+	// (Deko3D does not turn the picture)
+	return (GetRenderAPI() != RenderAPI::DK3D &&
+			   (GSConfig.Rotation == DisplayRotation::Rot90 || GSConfig.Rotation == DisplayRotation::Rot270))
 			   ? GSVector2i(h, w)
 			   : GSVector2i(w, h);
 }
