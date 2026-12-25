@@ -145,6 +145,9 @@ private:
 	// The framebuffers and the swapchain over them, at m_present_width x m_present_height.
 	bool CreateSwapchain();
 	void DestroySwapchain();
+#ifndef __SWITCH2__
+	void ApplySwapInterval(bool generated_frames);
+#endif
 	bool LoadShaders();
 	bool SetupSamplers();
 	static u32 GetSamplerSlot(const GSHWDrawConfig& config);

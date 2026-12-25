@@ -591,8 +591,16 @@ RenderAPI GSDeviceDK::GetRenderAPI() const
 	return RenderAPI::DK3D;
 }
 
+// There is no mailbox. The present throttle has to know when presents wait for the display: it leaves out the ones that the
+// display has no time for in fast forward.
+static GSVSyncMode SupportedVSyncMode(GSVSyncMode mode)
+{
+	return (mode == GSVSyncMode::Mailbox) ? GSVSyncMode::FIFO : mode;
+}
+
 bool GSDeviceDK::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
 {
+	vsync_mode = SupportedVSyncMode(vsync_mode);
 	m_max_texture_size = 16384;
 	// The swapchain's pacing reads them before GSDevice::Create sets them.
 	m_vsync_mode = vsync_mode;
@@ -1530,6 +1538,16 @@ bool GSDeviceDK::CreateSwapchain()
 	return true;
 }
 
+#ifndef __SWITCH2__
+void GSDeviceDK::ApplySwapInterval(bool generated_frames)
+{
+	// Fast forward has more pictures than the display has refreshes: without VSync they don't wait for it. At normal speed
+	// they always do, which keeps their pace even.
+	const bool wait = generated_frames || !m_allow_present_throttle || m_vsync_mode != GSVSyncMode::Disabled;
+	dkSwapchainSetSwapInterval(m_swapchain, wait ? 1 : 0);
+}
+#endif
+
 void GSDeviceDK::DestroySwapchain()
 {
 	if (m_swapchain)
@@ -2149,9 +2167,16 @@ void GSDeviceDK::SubmitFrame()
 #endif
 	SubmitFrameCommands();
 	if (m_present_slot >= 0)
+	{
+#ifndef __SWITCH2__
+		ApplySwapInterval(false);
+#endif
 		dkQueuePresentImage(m_queue, m_swapchain, m_present_slot);
+	}
 	else
+	{
 		dkQueueFlush(m_queue);
+	}
 #ifdef __SWITCH2__
 	PresentGuestCopy(guest_slot);
 #endif
@@ -2439,6 +2464,8 @@ void GSDeviceDK::SubmitGeneratedFrame()
 
 	// (the guest gets the real frame only)
 	const int guest_slot = real_image ? RecordGuestCopy(*real_image) : -1;
+#else
+	ApplySwapInterval(generated_count > 0u);
 #endif
 	const u64 present_start = MonotonicNs();
 	bool presented = true;
@@ -2637,7 +2664,7 @@ void GSDeviceDK::StopFrameGenerationPreparation()
 
 void GSDeviceDK::SetVSyncMode(GSVSyncMode mode, bool allow_present_throttle)
 {
-	m_vsync_mode = mode;
+	m_vsync_mode = SupportedVSyncMode(mode);
 	m_allow_present_throttle = allow_present_throttle;
 #ifdef __SWITCH2__
 	// drako3d presents at the default window's interval; at 120 Hz nx2 paces with VRR instead.
