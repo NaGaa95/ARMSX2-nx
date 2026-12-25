@@ -1108,7 +1108,6 @@ namespace GSCacheFile
 	{
 		static constexpr s64 DAY = 24 * 60 * 60;
 		static constexpr s64 LEGACY_AGE = 7 * DAY;
-		static constexpr s64 UNUSED_PACK_AGE = 60 * DAY;
 		const s64 now = static_cast<s64>(std::time(nullptr));
 		// A host file system may not report modification times at all.
 		const auto older_than = [now](const FILESYSTEM_FIND_DATA& fd, s64 age) {
@@ -1148,6 +1147,9 @@ namespace GSCacheFile
 		for (const FILESYSTEM_FIND_DATA& title : titles)
 		{
 			removed += CleanStaleTempFiles(title.FileName);
+#ifndef __SWITCH__
+			// (MarkUsed cannot set a time there, so a pack's is when it last grew)
+			static constexpr s64 UNUSED_PACK_AGE = 60 * DAY;
 			FileSystem::FindResultsArray packs;
 			if (FileSystem::FindFiles(title.FileName.c_str(), "*.pack", FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES, &packs))
 			{
@@ -1161,6 +1163,7 @@ namespace GSCacheFile
 					}
 				}
 			}
+#endif
 			// Only goes when empty.
 			FileSystem::DeleteDirectory(title.FileName.c_str());
 		}

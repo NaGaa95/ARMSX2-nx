@@ -48,6 +48,7 @@ public:
 	void SetVSyncMode(GSVSyncMode mode, bool allow_present_throttle) override;
 
 	std::string GetDriverInfo() const override;
+	void SetGameIdentity(const std::string& serial, u32 crc) override;
 	bool SetGPUTimingEnabled(bool enabled) override;
 #ifdef __SWITCH2__
 	bool SupportsGuestScreen() const override { return true; }
@@ -331,7 +332,7 @@ private:
 	bool m_tfx_expand_shaders_ok = false;
 	DkMemBlock m_expand_index_memblock = nullptr;
 
-	// Fragment shaders specialised for one selector, compiled at runtime and kept on the SD card (GSDeviceDK.cpp).
+	// Fragment shaders specialised for one selector, compiled at runtime and kept in a pack per game (GSDeviceDK.cpp).
 	class TfxShaderCache;
 	std::unique_ptr<TfxShaderCache> m_tfx_cache;
 

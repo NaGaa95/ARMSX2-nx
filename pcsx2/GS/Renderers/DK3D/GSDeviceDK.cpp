@@ -5,6 +5,7 @@
 #include "GS/Renderers/DK3D/GSDeviceDK.h"
 
 #include "GS/Renderers/Common/GSVertex.h"
+#include "GS/GSCacheFile.h"
 #include "GS/GSPerfMon.h"
 #include "PerformanceMetrics.h"
 
@@ -12,7 +13,9 @@
 
 #ifdef __SWITCH__
 #include "common/Console.h"
+#include "common/FileSystem.h"
 #include "common/Horizon/Horizon.h" // nwindowGetDefault()
+#include "common/Path.h"
 #include "common/Timer.h"
 
 #ifdef __SWITCH2__
@@ -20,6 +23,8 @@
 #endif
 
 #include "switch/lsfg/deko3d/UamBridge.h"
+
+#include <lsfg/common/version.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -33,11 +38,9 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
-#include <dirent.h>
-#include <sys/stat.h>
+#include <unistd.h>
 #include <fmt/format.h>
 
 namespace
@@ -247,14 +250,12 @@ namespace
 		return (value + align - 1) & ~(align - 1);
 	}
 
-	// Specialised tfx shaders: their code memory, and the cache on the SD card (one card serves both consoles).
+	// Specialised tfx shaders: their code memory, and the names of their packs (one card serves both consoles).
 	constexpr u32 TFX_CODE_SIZE = 8 * 1024 * 1024;
-	constexpr u32 TFX_CACHE_MAGIC = 0x31584654; // "TFX1"
-	constexpr u32 TFX_CACHE_VERSION = 1;
 #ifdef __SWITCH2__
-	constexpr const char* TFX_CACHE_DIR = "/switch/armsx2-nx/cache/drako3d/tfx";
+	constexpr const char* TFX_PACK_PREFIX = "drako3d_";
 #else
-	constexpr const char* TFX_CACHE_DIR = "/switch/armsx2-nx/cache/deko3d/tfx";
+	constexpr const char* TFX_PACK_PREFIX = "deko3d_";
 #endif
 	// DKTfxSelector's fields in order, as tfx_fsh.glsl names them (sel_<name>).
 	constexpr const char* TFX_SEL_NAMES[] = {"fst", "tme", "tfx", "tcc", "atst", "afail", "fog", "aem", "aem_fmt",
@@ -266,14 +267,6 @@ namespace
 		"replacement_alpha_snap", "native_texel_grid", "aa1", "abe", "zfloor", "zclamp", "rta_source_correction",
 		"depth_at_pixel", "sprite_edge_clamp", "sprite_ramp"};
 	static_assert(sizeof(TFX_SEL_NAMES) / sizeof(TFX_SEL_NAMES[0]) == sizeof(DKTfxSelector) / sizeof(u32));
-
-	u64 HashBytes(const void* data, size_t size, u64 hash = 0xcbf29ce484222325ull)
-	{
-		const u8* bytes = static_cast<const u8*>(data);
-		for (size_t i = 0; i < size; i++)
-			hash = (hash ^ bytes[i]) * 0x100000001b3ull;
-		return hash;
-	}
 
 	// A whole fragment-shader DKSH, as uam writes it: the control section, then the code.
 	bool IsValidFragmentDksh(const u8* data, size_t size)
@@ -297,23 +290,12 @@ namespace
 
 // Fragment shaders specialised for one selector: tfx_fsh.glsl with every sel_* a constant, as Vulkan's pipelines are,
 // so a draw runs none of the variant shaders' per-pixel branches on its selector. A worker thread compiles them with
-// uam (uam2rt on the Switch 2) and keeps them on the SD card; a draw uses its variant shader until its own is ready.
+// uam (uam2rt on the Switch 2); a draw uses its variant shader until its own is ready. Each game has a pack of the ones
+// it uses, and only what it draws with goes into code memory.
 class GSDeviceDK::TfxShaderCache
 {
 public:
-	static constexpr u32 NUM_SEL = sizeof(DKTfxSelector) / sizeof(u32);
-	struct Key
-	{
-		u8 v[NUM_SEL];
-		bool operator==(const Key& other) const { return std::memcmp(v, other.v, sizeof(v)) == 0; }
-	};
-	struct KeyHash
-	{
-		size_t operator()(const Key& key) const { return static_cast<size_t>(HashBytes(key.v, sizeof(key.v))); }
-	};
-
 	TfxShaderCache(DkDevice device, std::string source, bool disk_cache)
-		: m_disk_cache(disk_cache)
 	{
 		// (the specialising defines go between the #version line and the rest)
 		if (source.compare(0, 8, "#version") == 0)
@@ -322,8 +304,6 @@ public:
 			source.erase(0, line_end == std::string::npos ? source.size() : line_end + 1);
 		}
 		m_source = std::move(source);
-		const u32 version = TFX_CACHE_VERSION;
-		m_source_hash = HashBytes(m_source.data(), m_source.size(), HashBytes(&version, sizeof(version)));
 
 		DkMemBlockMaker maker;
 		dkMemBlockMakerDefaults(&maker, device, TFX_CODE_SIZE);
@@ -332,12 +312,17 @@ public:
 		if (!m_code)
 			return;
 
-		if (m_disk_cache)
+		if (disk_cache)
 		{
-			const std::string dir = TFX_CACHE_DIR;
-			mkdir("/switch/armsx2-nx/cache", 0777);
-			mkdir(dir.substr(0, dir.rfind('/')).c_str(), 0777);
-			mkdir(dir.c_str(), 0777);
+			const GSCacheFile::Digest source_digest = GSCacheFile::Hash128(m_source.data(), m_source.size());
+			std::string fields;
+			for (const char* name : TFX_SEL_NAMES)
+				fields.append(name).push_back(' ');
+			m_stamp.Add("compiler", lsfg::version::uam_revision);
+			m_stamp.Add("selector", fields);
+			m_stamp.AddHex("source", source_digest.bytes, sizeof(source_digest.bytes));
+			m_stem = TFX_PACK_PREFIX + GSCacheFile::ShortName(m_stamp.GetDigest());
+			m_writer.Start(EmuFolders::Cache);
 		}
 
 		// uam needs a deep stack (as the LSFG shader compiles)
@@ -354,11 +339,59 @@ public:
 		m_cv.notify_one();
 		if (m_thread.Joinable())
 			m_thread.Join();
+		m_writer.Stop(GSCacheFile::Clock::now() + GSCacheFile::PackWriter::CLOSE_DEADLINE);
 		if (m_code)
 			dkMemBlockDestroy(m_code);
 	}
 
 	bool IsValid() const { return m_code != nullptr; }
+
+	// Opens this game's pack (with an empty serial, the BIOS').
+	void SetGame(const std::string& serial, u32 crc)
+	{
+		if (!m_writer.IsRunning())
+			return;
+		const std::string dir = GSCacheFile::GetPackDirectory(EmuFolders::Cache, serial, crc);
+		if (m_pack && m_pack->GetPath() == Path::Combine(dir, m_stem + ".pack"))
+			return;
+		std::shared_ptr<GSCacheFile::Pack> pack =
+			GSCacheFile::OpenPack(dir, TFX_PACK_PREFIX, m_stem, GSCacheFile::KIND_DK_SHADERS, m_stamp);
+		m_writer.Add(pack);
+		m_writer.Release(std::exchange(m_pack, std::move(pack)));
+		m_start_over = !m_entries.empty();
+	}
+
+	// Another game started, or the code memory is full: StartOver empties it, once the GPU has run all that uses it. What
+	// the game still draws with comes back from its pack.
+	bool WantsStartOver() const { return m_start_over; }
+	void StartOver()
+	{
+		m_recent = {};
+		m_entries.clear();
+		m_code_offset = 0;
+		m_start_over = false;
+	}
+
+	// Takes in what the worker compiled.
+	void TakeResults()
+	{
+		if (!m_has_results.load(std::memory_order_acquire))
+			return;
+		std::vector<Result> results;
+		{
+			std::lock_guard lock(m_mutex);
+			results.swap(m_results);
+			m_has_results.store(false, std::memory_order_relaxed);
+		}
+		for (const Result& result : results)
+		{
+			if (m_pack)
+				m_pack->Put(PACK_SHADER, result.key.v, sizeof(result.key.v), result.dksh.data(), result.dksh.size(), 0, false);
+			Entry& entry = m_entries[result.key];
+			if (!entry.ready)
+				Install(entry, result.dksh);
+		}
+	}
 
 	// The specialised shader for this selector, or null until it is ready (the first call queues it).
 	const DkShader* Get(const GSHWDrawConfig::PSSelector& ps, bool has_tex)
@@ -367,66 +400,30 @@ public:
 		Recent& recent = m_recent[hash >> 56];
 		if (!recent.entry || recent.key_lo != ps.key_lo || recent.key_hi != ps.key_hi || recent.has_tex != has_tex)
 			recent = {ps.key_lo, ps.key_hi, &Find(MakeTfxSelector(ps, has_tex)), has_tex};
-		return (recent.entry->state == State::Ready) ? &recent.entry->shader : nullptr;
+		return recent.entry->ready ? &recent.entry->shader : nullptr;
 	}
 
-	// Puts the shaders the worker finished into code memory. True when any were: the caller invalidates the shader cache
-	// before the next draw. (Each shader is followed by the bytes the GPU's prefetch may read past its end, so no cache
-	// can hold a stale copy of where the next one goes.)
-	bool InstallReady()
-	{
-		if (!m_has_results.load(std::memory_order_acquire))
-			return false;
-		std::vector<Result> results;
-		{
-			std::lock_guard lock(m_mutex);
-			results.swap(m_results);
-			m_has_results.store(false, std::memory_order_relaxed);
-		}
-
-		bool installed = false;
-		for (Result& result : results)
-		{
-			Entry& entry = m_entries[result.key];
-			if (entry.state == State::Ready)
-				continue;
-			if (result.dksh.empty())
-			{
-				entry.state = State::Failed;
-				continue;
-			}
-			const u32 size =
-				AlignUp(static_cast<u32>(result.dksh.size()) + DK_SHADER_CODE_UNUSABLE_SIZE, DK_SHADER_CODE_ALIGNMENT);
-			if (m_code_offset + size > TFX_CODE_SIZE)
-			{
-				if (!m_code_full_logged)
-					Console.Warning("DK3D: the specialised shader memory is full; further draws keep the variant shaders.");
-				m_code_full_logged = true;
-				entry.state = State::Failed;
-				continue;
-			}
-			std::memcpy(static_cast<u8*>(dkMemBlockGetCpuAddr(m_code)) + m_code_offset, result.dksh.data(), result.dksh.size());
-			DkShaderMaker maker;
-			dkShaderMakerDefaults(&maker, m_code, m_code_offset);
-			dkShaderInitialize(&entry.shader, &maker);
-			m_code_offset += size;
-			entry.state = State::Ready;
-			installed = true;
-		}
-		return installed;
-	}
+	// True when a shader went into code memory since the last call: the shader cache has to be invalidated before the next
+	// draw. (Each shader is followed by the bytes the GPU's prefetch may read past its end.)
+	bool TakeInstalled() { return std::exchange(m_installed, false); }
 
 private:
-	enum class State : u8
+	static constexpr u32 NUM_SEL = sizeof(DKTfxSelector) / sizeof(u32);
+	static constexpr u16 PACK_SHADER = 1; // entry type of a DKSH, under its selector
+
+	struct Key
 	{
-		Pending,
-		Ready,
-		Failed,
+		u8 v[NUM_SEL];
+		bool operator==(const Key& other) const { return std::memcmp(v, other.v, sizeof(v)) == 0; }
+	};
+	struct KeyHash
+	{
+		size_t operator()(const Key& key) const { return static_cast<size_t>(GSCacheFile::Hash64(key.v, sizeof(key.v))); }
 	};
 	struct Entry
 	{
-		State state = State::Pending;
 		DkShader shader{};
+		bool ready = false;
 	};
 	struct Recent
 	{
@@ -451,105 +448,55 @@ private:
 		const auto [it, inserted] = m_entries.try_emplace(key);
 		if (inserted)
 		{
+			std::vector<u8> dksh;
+			if (m_pack && m_pack->Get(PACK_SHADER, key.v, sizeof(key.v), &dksh))
 			{
-				std::lock_guard lock(m_mutex);
-				m_queue.push_back(key);
+				Install(it->second, dksh);
 			}
-			m_cv.notify_one();
+			else
+			{
+				{
+					std::lock_guard lock(m_mutex);
+					m_queue.push_back(key);
+				}
+				m_cv.notify_one();
+			}
 		}
 		return it->second;
 	}
 
-	// File: magic, version, source hash, DKSH size, the key, then the DKSH.
-	static constexpr size_t FILE_HEADER_SIZE = 4 + 4 + 8 + 4 + NUM_SEL;
-
-	std::string CachePath(const Key& key) const
+	void Install(Entry& entry, const std::vector<u8>& dksh)
 	{
-		return fmt::format("{}/tfx-{:016x}.bin", TFX_CACHE_DIR, HashBytes(key.v, sizeof(key.v), m_source_hash));
-	}
-
-	// The DKSH of a cache file written for this source, and its key; empty when it is not one.
-	std::vector<u8> ReadCacheFile(const char* path, Key* key) const
-	{
-		std::vector<u8> dksh;
-		std::FILE* f = std::fopen(path, "rb");
-		if (!f)
-			return dksh;
-		u8 header[FILE_HEADER_SIZE];
-		u32 magic, version, size;
-		u64 source_hash;
-		if (std::fread(header, 1, sizeof(header), f) == sizeof(header))
+		const u32 size = AlignUp(static_cast<u32>(dksh.size()) + DK_SHADER_CODE_UNUSABLE_SIZE, DK_SHADER_CODE_ALIGNMENT);
+		if (m_code_offset + size > TFX_CODE_SIZE)
 		{
-			std::memcpy(&magic, header, 4);
-			std::memcpy(&version, header + 4, 4);
-			std::memcpy(&source_hash, header + 8, 8);
-			std::memcpy(&size, header + 16, 4);
-			std::memcpy(key->v, header + 20, NUM_SEL);
-			if (magic == TFX_CACHE_MAGIC && version == TFX_CACHE_VERSION && source_hash == m_source_hash &&
-				size > 0 && size <= 1024 * 1024)
-			{
-				dksh.resize(size);
-				if (std::fread(dksh.data(), 1, size, f) != size || !IsValidFragmentDksh(dksh.data(), size))
-					dksh.clear();
-			}
+			m_start_over = true;
+			return;
 		}
-		std::fclose(f);
-		return dksh;
+		std::memcpy(static_cast<u8*>(dkMemBlockGetCpuAddr(m_code)) + m_code_offset, dksh.data(), dksh.size());
+		DkShaderMaker maker;
+		dkShaderMakerDefaults(&maker, m_code, m_code_offset);
+		dkShaderInitialize(&entry.shader, &maker);
+		m_code_offset += size;
+		entry.ready = true;
+		m_installed = true;
 	}
 
-	void WriteCacheFile(const std::string& path, const Key& key, const std::vector<u8>& dksh) const
+	// An older version kept each shader in a file, those of all games together.
+	static void RemoveOldFiles()
 	{
-		u8 header[FILE_HEADER_SIZE];
-		const u32 magic = TFX_CACHE_MAGIC, version = TFX_CACHE_VERSION, size = static_cast<u32>(dksh.size());
-		std::memcpy(header, &magic, 4);
-		std::memcpy(header + 4, &version, 4);
-		std::memcpy(header + 8, &m_source_hash, 8);
-		std::memcpy(header + 16, &size, 4);
-		std::memcpy(header + 20, key.v, NUM_SEL);
-		const std::string temp = path + ".tmp";
-		std::FILE* f = std::fopen(temp.c_str(), "wb");
-		if (!f)
-			return;
-		const bool written = std::fwrite(header, 1, sizeof(header), f) == sizeof(header) &&
-							 std::fwrite(dksh.data(), 1, dksh.size(), f) == dksh.size();
-		const bool closed = std::fclose(f) == 0;
-		if (written && closed)
-			std::rename(temp.c_str(), path.c_str());
-		else
-			std::remove(temp.c_str());
-	}
-
-	void Deliver(const Key& key, std::vector<u8> dksh)
-	{
-		m_delivered.insert(key);
-		std::lock_guard lock(m_mutex);
-		m_results.push_back({key, std::move(dksh)});
-		m_has_results.store(true, std::memory_order_release);
-	}
-
-	// Every shader this source left on the card, so a game starts with the ones it used before.
-	void Preload()
-	{
-		DIR* dir = opendir(TFX_CACHE_DIR);
-		if (!dir)
-			return;
-		std::vector<std::string> stale;
-		while (const dirent* ent = readdir(dir))
+		fsSetPriority(FsPriority_Background);
+		for (const char* const api : {"deko3d", "drako3d"})
 		{
-			if (std::strncmp(ent->d_name, "tfx-", 4) != 0)
+			const std::string dir = Path::Combine(Path::Combine(EmuFolders::Cache, api), "tfx");
+			FileSystem::FindResultsArray files;
+			if (!FileSystem::FindFiles(dir.c_str(), "tfx-*", FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_NAMES_ONLY, &files))
 				continue;
-			const std::string path = fmt::format("{}/{}", TFX_CACHE_DIR, ent->d_name);
-			Key key;
-			std::vector<u8> dksh = ReadCacheFile(path.c_str(), &key);
-			if (dksh.empty() || CachePath(key) != path)
-				stale.push_back(path);
-			else if (!m_delivered.contains(key))
-				Deliver(key, std::move(dksh));
+			for (const FILESYSTEM_FIND_DATA& file : files)
+				std::remove(file.FileName.c_str());
+			rmdir(dir.c_str());
 		}
-		closedir(dir);
-		// (written for another tfx_fsh.glsl)
-		for (const std::string& path : stale)
-			std::remove(path.c_str());
+		fsSetPriority(FsPriority_Normal);
 	}
 
 	std::vector<u8> Compile(const Key& key)
@@ -579,8 +526,7 @@ private:
 	{
 		Threading::SetNameOfCurrentThread("DK3D shaders");
 		Horizon::RunCallingThreadInBackground();
-		if (m_disk_cache)
-			Preload();
+		RemoveOldFiles();
 
 		for (;;)
 		{
@@ -593,40 +539,32 @@ private:
 				key = m_queue.front();
 				m_queue.pop_front();
 			}
-			if (m_delivered.contains(key))
-				continue;
 
-			std::vector<u8> dksh;
-			const std::string path = CachePath(key);
-			if (m_disk_cache)
-			{
-				Key file_key;
-				dksh = ReadCacheFile(path.c_str(), &file_key);
-				if (!dksh.empty() && !(file_key == key))
-					dksh.clear();
-			}
+			std::vector<u8> dksh = Compile(key);
 			if (dksh.empty())
-			{
-				dksh = Compile(key);
-				if (!dksh.empty() && m_disk_cache)
-					WriteCacheFile(path, key, dksh);
-			}
-			Deliver(key, std::move(dksh));
+				continue;
+			std::lock_guard lock(m_mutex);
+			m_results.push_back({key, std::move(dksh)});
+			m_has_results.store(true, std::memory_order_release);
 		}
 	}
 
 	DkMemBlock m_code = nullptr;
 	u32 m_code_offset = 0;
-	bool m_code_full_logged = false;
-	std::unordered_map<Key, Entry, KeyHash> m_entries; // GS thread
+	bool m_installed = false;
+	bool m_start_over = false;
+	std::unordered_map<Key, Entry, KeyHash> m_entries;
 	// The entries of the last draws, by their hash: m_entries is only asked about a draw whose selector is not here.
 	std::array<Recent, 256> m_recent{};
 
 	std::string m_source; // tfx_fsh.glsl after its #version line
-	u64 m_source_hash = 0;
-	bool m_disk_cache = false;
 	u32 m_failures_logged = 0; // worker
-	std::unordered_set<Key, KeyHash> m_delivered; // worker
+
+	// All that a pack's shaders depend on
+	GSCacheFile::Stamp m_stamp;
+	std::string m_stem;
+	std::shared_ptr<GSCacheFile::Pack> m_pack; // the running game's
+	GSCacheFile::PackWriter m_writer;
 
 	std::mutex m_mutex;
 	std::condition_variable m_cv;
@@ -1015,6 +953,16 @@ void GSDeviceDK::BeginFrameIfNeeded()
 			ReadGPUTimestamps(m_frame_index);
 			ctx.timestamp_written = false;
 		}
+	}
+
+	if (m_tfx_cache)
+	{
+		if (m_tfx_cache->WantsStartOver())
+		{
+			dkQueueWaitIdle(m_queue);
+			m_tfx_cache->StartOver();
+		}
+		m_tfx_cache->TakeResults();
 	}
 
 	m_cmdbuf = ctx.cmdbuf;
@@ -2633,6 +2581,14 @@ std::string GSDeviceDK::GetDriverInfo() const
 #endif
 }
 
+void GSDeviceDK::SetGameIdentity(const std::string& serial, u32 crc)
+{
+#ifdef __SWITCH__
+	if (m_tfx_cache)
+		m_tfx_cache->SetGame(serial, crc);
+#endif
+}
+
 bool GSDeviceDK::SetGPUTimingEnabled(bool enabled)
 {
 #ifdef __SWITCH__
@@ -3224,11 +3180,13 @@ void GSDeviceDK::DoRenderHW(GSHWDrawConfig& config)
 	// takes the passes whose shader is not ready).
 	const u32 tfx_variant = SelectTfxVariant(config);
 	const GSHWDrawConfig::VSExpand vs_expand = config.vs.expand;
-	if (m_tfx_cache && m_tfx_cache->InstallReady())
-		IssueBarrier(DkBarrier_None, DkInvalidateFlags_Shader);
 	const auto pick_fsh = [&](const GSHWDrawConfig::PSSelector& ps) -> const DkShader* {
 		const DkShader* const specialised = m_tfx_cache ? m_tfx_cache->Get(ps, tex != nullptr) : nullptr;
-		return specialised ? specialised : &m_tfx_fsh[tfx_variant];
+		if (!specialised)
+			return &m_tfx_fsh[tfx_variant];
+		if (m_tfx_cache->TakeInstalled())
+			IssueBarrier(DkBarrier_None, DkInvalidateFlags_Shader);
+		return specialised;
 	};
 	const DkShader* const main_fsh = pick_fsh(config.ps);
 	ReserveImageDescriptors(4);
