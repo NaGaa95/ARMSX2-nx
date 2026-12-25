@@ -35,6 +35,7 @@ if(ARMSX2_DK3D)
 		find_package(Git REQUIRED)
 		execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD WORKING_DIRECTORY "${UAM_ROOT}"
 			OUTPUT_VARIABLE LSFG_UAM_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+		string(APPEND LSFG_UAM_COMMIT "-${UAM_PATCHES_HASH}")
 		# (the bridge is in the uam library, which exports only its functions)
 		set(_lsfg_uam_bridge)
 	endif()

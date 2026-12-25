@@ -39,6 +39,7 @@ if(NOT EXISTS "${UAM_ROOT}/source/compiler_iface.cpp")
 		"Clone https://github.com/PalindromicBreadLoaf/uam there or set UAM_ROOT. "
 		"-DARMSX2_USE_PACKAGED_UAM=ON uses devkitPro's uam instead, which breaks some effects.")
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/UamPatches.cmake")
 
 find_program(UAM_MESON NAMES meson)
 find_program(UAM_NINJA NAMES ninja)

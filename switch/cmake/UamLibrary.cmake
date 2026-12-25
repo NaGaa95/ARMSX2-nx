@@ -16,6 +16,7 @@ if(NOT EXISTS "${UAM_ROOT}/source/compiler_iface.cpp")
 		"uam sources not found at ${UAM_ROOT}.\n"
 		"Clone https://github.com/PalindromicBreadLoaf/uam there or set UAM_ROOT.")
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/UamPatches.cmake")
 
 find_program(UAM_BISON NAMES bison)
 find_program(UAM_FLEX NAMES flex)
