@@ -228,10 +228,7 @@ namespace
 	std::string ReadSetting(std::string_view path, const char* fallback)
 	{
 		const auto [section, key] = SplitKey(path);
-		std::string value = Host::GetStringSettingValue(section.c_str(), key.c_str(), fallback);
-		if (path == GS_BACK_THREAD_KEY && value != "0")
-			value = "1";
-		return value;
+		return Host::GetStringSettingValue(section.c_str(), key.c_str(), fallback);
 	}
 
 	std::string ReadOption(const Opt& option)
@@ -865,6 +862,8 @@ namespace
 			detail += "\nCRC-only filenames must match the active CRC.";
 		if (unnamed)
 			detail += fmt::format("\n{} unnamed codes follow the core's automatic loading rules.", unnamed);
+		if (patches.empty())
+			detail += fmt::format("\nThis game's file: {}", Patch::GetPnachFilename(VMManager::GetDiscSerial(), crc, cheats));
 		PushPage(cheats ? "Cheat codes" : "Game patches", [cheats, patches = std::move(patches), all_revisions]() {
 			Rows rows;
 			if (!all_revisions)
