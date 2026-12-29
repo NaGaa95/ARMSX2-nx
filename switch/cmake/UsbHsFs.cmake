@@ -1,7 +1,7 @@
 # libusbhsfs mounts USB mass-storage partitions as devoptab paths (ums0:/, ums1:/, ...). The same build as the user's
 # other Switch ports (Cemu-nx, Dolphin-nx): ITotalJustice's libusbhsfs at a pinned revision with the UASP transport
-# and FatFs lock-order patches in switch/libusbhsfs, FAT/exFAT and NTFS (switch-ntfs-3g), no EXT2/3/4.
-# Switch only: on the Switch 2, kaiHEN's usb:hs never answers.
+# and FatFs lock-order patches in switch/libusbhsfs, FAT/exFAT and NTFS (switch-ntfs-3g), no EXT2/3/4. The Switch 2 has
+# another version of usb:hs, and its own patches and transport in switch/libusbhsfs/switch2.
 
 include(FetchContent)
 
@@ -18,6 +18,13 @@ if(NOT USBHSFS_NTFS_3G OR NOT USBHSFS_NTFS_3G_INCLUDE_DIR)
 	message(FATAL_ERROR
 		"USB storage requires switch-ntfs-3g. Install it with 'dkp-pacman -S switch-ntfs-3g' "
 		"(or 'pacman -S switch-ntfs-3g' in devkitPro's MSYS2).")
+endif()
+
+if(NINTENDO_SWITCH2)
+	set(USBHS2_GUARD_FILE "sdmc:/switch/armsx2-nx/.usb_init")
+	include("${CMAKE_SOURCE_DIR}/switch/libusbhsfs/switch2/UsbHsFs.cmake")
+	usbhsfs_switch2_fetch()
+	return()
 endif()
 
 # The patch set is tied to the exact libusbhsfs tree it was audited against, which also keeps a caller-provided

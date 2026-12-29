@@ -45,10 +45,10 @@
 #include "ui_text.h"
 #include "SwitchStorage.h"
 
+#include <usbhsfs.h>
 #ifdef __SWITCH2__
 #include "nx2_platform.h"
 #else
-#include <usbhsfs.h>
 #include "forwarder.h"
 #endif
 
@@ -103,9 +103,8 @@ static void setLauncherCpuBoost(bool enabled) {
 #endif
 }
 
-#ifndef __SWITCH2__
-// USB drives (libusbhsfs, the Switch only: kaiHEN's usb:hs never answers on the Switch 2), mounted as ums0:/, ums1:/...
-// in the background once initialized. The cores mount them again (read-only) for the game the launcher hands over.
+// USB drives (libusbhsfs), mounted as ums0:/, ums1:/... in the background once initialized. The cores mount them again
+// (read-only) for the game the launcher hands over.
 static bool g_usbReady = false;
 
 static void initializeUsbStorage() {
@@ -141,7 +140,6 @@ static std::vector<UsbDrive> usbDrives() {
   }
   return drives;
 }
-#endif
 
 // The launcher's log. Every line is flushed: on the Switch 2 a crash leaves no report behind.
 static FILE *g_logFile = nullptr;
@@ -2062,7 +2060,6 @@ static void scanGames(const std::vector<std::string> &sourcePaths)
     for(const auto &[source,storageId]:ordered){
       if(state->cancel.load(std::memory_order_acquire)) break;
       while(connecting(storageId)&&!state->cancel.load(std::memory_order_acquire)) svcSleepThread(100'000'000ULL);
-#ifndef __SWITCH2__
       // A USB drive mounts in the background after the launcher starts: its folders get a few seconds to appear.
       if(source.rfind("ums",0)==0){
         for(int attempt=0;attempt<50&&!state->cancel.load(std::memory_order_acquire);attempt++){
@@ -2071,7 +2068,6 @@ static void scanGames(const std::vector<std::string> &sourcePaths)
           svcSleepThread(100'000'000ULL);
         }
       }
-#endif
       std::vector<FolderEntry> entries;
       ListFolder(source,entries,&state->cancel);
       for(const FolderEntry &entry:entries){
@@ -3099,10 +3095,8 @@ static std::vector<BrowserItem> browserItems(const std::string &current,BrowserM
   std::vector<BrowserItem> items; opened=true;
   if(current.empty()){
     items.push_back({uiText("SD card"),"sdmc:/",BrowserItemKind::Location,true,""});
-#ifndef __SWITCH2__
     for(const auto &drive:usbDrives())
       items.push_back({uiText("USB drive")+(drive.product.empty()?"":" - "+drive.product),drive.root,BrowserItemKind::Location,true,drive.detail});
-#endif
     if(networkShares) for(const auto &share:loadSmbSharesFromStore()){
       bool mounted=SwitchStorage::IsSmbMounted(share.id);
       items.push_back({share.name.empty()?share.share:share.name,SwitchStorage::SmbBrowsePath(share),BrowserItemKind::Smb,true,
@@ -4050,11 +4044,7 @@ static void gameSourcesScreen() {
 static void libraryStorageScreen() {
   static int sel=0;
   constexpr int rowCount=4;
-#ifdef __SWITCH2__
-  constexpr const char *fileLocations="SD / SMB";
-#else
   constexpr const char *fileLocations="SD / USB / SMB";
-#endif
   const SettingsPage open;
   const auto row=[&](int index){
     static const char *labels[rowCount]={"Game folders","File manager","SMB network shares","Download covers"};
@@ -5844,9 +5834,7 @@ static void cleanupLauncher() {
   g_storageSocketReady=false;
   if(g_romfsReady) romfsExit();
   g_romfsReady=false;
-#ifndef __SWITCH2__
   shutdownUsbStorage();
-#endif
 }
 
 // (SDL has no message boxes on the Switch.)
@@ -6023,12 +6011,13 @@ int main(int argc, char **argv){
 #else
   const bool appletMode=isAppletMode();
   if(appletMode) launcherLog("applet mode: HOME Menu forwarder installer");
-  else {
+  else
+#endif
+  {
     // (in the background: the drives are listed once mounted, and a library folder on one waits for it)
     initializeUsbStorage();
     launcherLog("USB storage %s",g_usbReady?"ready":"unavailable");
   }
-#endif
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,"linear");
   if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER)!=0) return startupFailure("SDL initialization failed.");

@@ -23,8 +23,8 @@ esac
 if [[ "${SKIP_CORES:-0}" == 1 ]]; then
 	echo "[1/3] [2/3] Using the cores already built (SKIP_CORES=1)"
 else
-	# (each prepares switch/deps/switch2_mesa_sdk, whose EGL the launcher links; the Drako3D core also builds libsmb2,
-	# which the launcher links)
+	# (each prepares switch/deps/switch2_mesa_sdk, whose EGL the launcher links; the Drako3D core also builds libusbhsfs
+	# and libsmb2, which the launcher links)
 	echo "[1/3] Building the Drako3D core"
 	SWITCH2_BUILD_DIR=build-switch2-drako3d bash "${ROOT}/switch/build-switch2.sh" drako3d
 
@@ -45,10 +45,12 @@ if command -v cygpath >/dev/null 2>&1; then
 else
 	export TEMP="${LAUNCHER_TMP}" TMP="${LAUNCHER_TMP}"
 fi
-# libsmb2 from the Drako3D core's build (its source is ARMSX2_LIBSMB2_SOURCE when that build used one)
+# libusbhsfs and libsmb2 from the Drako3D core's build (libsmb2's source is ARMSX2_LIBSMB2_SOURCE when that build used one)
 SMB2_SOURCE="${ARMSX2_LIBSMB2_SOURCE:-${ROOT}/build-switch2-drako3d/_deps/libsmb2-src}"
 
 make -C "${ROOT}/switch/launcher" -j "${BUILD_JOBS}" RELEASE_VERSION="${ARMSX2_VERSION}" \
+	LIBUSBHSFS_INCLUDE="${ROOT}/build-switch2-drako3d/_deps/libusbhsfs-src/include" \
+	LIBUSBHSFS_LIB="${ROOT}/build-switch2-drako3d/_deps/libusbhsfs-build/liblibusbhsfs.a" \
 	LIBSMB2_INCLUDE="${SMB2_SOURCE}/include" \
 	LIBSMB2_LIB="${ROOT}/build-switch2-drako3d/_deps/libsmb2-build/lib/libsmb2.a" \
 	CORE_DRAKO3D="${ROOT}/build-switch2-drako3d/switch/app/armsx2_drako3d.nro" \

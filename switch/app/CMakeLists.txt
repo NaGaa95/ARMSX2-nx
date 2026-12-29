@@ -10,17 +10,14 @@ add_executable(yadokari
 	HorizonException.cpp
 	HorizonExceptionEntry.S
 	HorizonThreadWrap.cpp
+	HorizonUsbStorage.cpp
 )
 
 set_source_files_properties(HorizonException.cpp HorizonExceptionEntry.S
 	PROPERTIES COMPILE_OPTIONS "-fno-lto")
 
-# USB mass-storage support. Not on the Switch 2: kaiHEN never answers a usb:hs lookup.
-if(NOT NINTENDO_SWITCH2)
-	include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/UsbHsFs.cmake")
-	target_sources(yadokari PRIVATE HorizonUsbStorage.cpp)
-	target_compile_definitions(yadokari PRIVATE YADOKARI_USB_STORAGE=1)
-endif()
+# USB mass-storage support.
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/UsbHsFs.cmake")
 
 # SMB network shares (switch/storage, shared with the launcher): the launcher's game can be on one.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Smb2.cmake")
@@ -54,22 +51,18 @@ target_link_libraries(yadokari PRIVATE
 	PCSX2_FLAGS
 	-Wl,--end-group
 )
-target_link_libraries(yadokari PRIVATE smb2)
-if(NOT NINTENDO_SWITCH2)
-	target_link_libraries(yadokari PRIVATE libusbhsfs "${USBHSFS_NTFS_3G}")
-endif()
+target_link_libraries(yadokari PRIVATE smb2 libusbhsfs "${USBHSFS_NTFS_3G}")
 
 target_link_options(yadokari PRIVATE -Wl,--wrap=pthread_create -Wl,--wrap=pthread_join)
 
 if(NINTENDO_SWITCH2)
-	# switch/nx2/nx2_platform.c: input, the exit cleanup of the process's threads and the usb:hs refusal; atexit:
-	# main.cpp runs drako3d's GPU release itself before _Exit.
+	# switch/nx2/nx2_platform.c: input and the exit cleanup of the process's threads; atexit: main.cpp runs drako3d's
+	# GPU release itself before _Exit.
 	target_link_options(yadokari PRIVATE
 		-Wl,--wrap=hidInitializeKeyboard
 		-Wl,--wrap=hidInitializeMouse
 		-Wl,--wrap=hidInitializeTouchScreen
 		-Wl,--wrap=__syscall_thread_create
-		-Wl,--wrap=smGetServiceWrapper
 		-Wl,--wrap=atexit)
 	target_link_libraries(yadokari PRIVATE "${DEVKITPRO}/portlibs/switch2/lib/libkaihen.a")
 endif()

@@ -28,9 +28,7 @@
 #include "HorizonThreadWrap.h"
 #include "SwitchInput.h"
 #include "switch/SingleJoyCon.h"
-#ifdef YADOKARI_USB_STORAGE
 #include "HorizonUsbStorage.h"
-#endif
 #include "SwitchStorage.h"
 
 #include <algorithm>
@@ -268,7 +266,6 @@ namespace
 		return true;
 	}
 
-#ifdef YADOKARI_USB_STORAGE
 	void LogUsbVolumes()
 	{
 		const std::vector<HorizonUsbStorage::Volume> volumes = HorizonUsbStorage::GetVolumes();
@@ -281,7 +278,6 @@ namespace
 		for (const HorizonUsbStorage::Volume& volume : volumes)
 			INFO_LOG("USB volume '{}' mounted at {} ({})", volume.label, volume.root, volume.filesystem);
 	}
-#endif
 
 	// The launcher's handoff: [Launch] Path (the game), Elf (the game's boot ELF, if any) and Launcher (the NRO to
 	// chainload when it ends). Read once, then removed, so that starting the core again on its own does not boot the
@@ -494,10 +490,8 @@ namespace
 		{
 			Host::PumpMessagesOnCPUThread();
 			ProcessAppletLifecycle();
-#ifdef YADOKARI_USB_STORAGE
 			if (HorizonUsbStorage::ConsumeChange())
 				LogUsbVolumes();
-#endif
 
 			switch (VMManager::GetState())
 			{
@@ -887,7 +881,6 @@ int main(int argc, char* argv[])
 	VMManager::ApplySettings();
 	HorizonException::Breadcrumb("settings applied");
 
-#ifdef YADOKARI_USB_STORAGE
 	// (before the boot: the launcher's game may be on a USB drive, which libusbhsfs mounts in the background)
 	if (HorizonUsbStorage::Initialize())
 	{
@@ -900,7 +893,6 @@ int main(int argc, char* argv[])
 	}
 	else
 		WARNING_LOG("{}", HorizonUsbStorage::GetError());
-#endif
 	// (or on an SMB share, connected before the boot as well)
 	std::string share_error;
 	const bool share_mounted =
@@ -941,9 +933,7 @@ int main(int argc, char* argv[])
 		ReturnToLauncher();
 
 	appletUnhook(&applet_hook);
-#ifdef YADOKARI_USB_STORAGE
 	HorizonUsbStorage::Shutdown();
-#endif
 	if (VMManager::GetState() != VMState::Shutdown)
 		VMManager::Shutdown(HorizonHost::TakeResumeSaveRequest());
 	Horizon::ExitTrace("VMManager::Shutdown done");
