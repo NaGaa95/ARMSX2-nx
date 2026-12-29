@@ -1060,6 +1060,8 @@ namespace
 				continue;
 			if (key == FRAMEGEN_TARGET_FPS_KEY && current_mode == SwitchLSFGMode::Fixed)
 				continue;
+			if (key == FRAMEGEN_PERFORMANCE_KEY && SwitchLSFG_RunsLsfg4())
+				continue;
 			if (key == MAKO_SHARPNESS_KEY && !mako.scaler_enabled)
 				continue;
 

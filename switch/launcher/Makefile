@@ -32,7 +32,7 @@ TARGET		:=	armsx2-nx2
 BUILD		:=	build
 SOURCES		:=	source ../nx2 ../storage
 DATA		:=	data
-INCLUDES	:=	source ../nx2 ../storage
+INCLUDES	:=	source ../nx2 ../storage ../../3rdparty/lsfg-shared/public
 # romfs/ and the cores, staged
 ROMFS		:=	$(BUILD)/romfs
 ICON		:=	icon.jpg

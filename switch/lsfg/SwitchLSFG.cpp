@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "switch/lsfg/SwitchLSFG.h"
+#include "3rdparty/lsfg-shared/public/lsfg/dll.hpp"
 
 #include "common/Console.h"
 #include "pcsx2/Host.h"
@@ -31,6 +32,7 @@ namespace
 	std::atomic_uint32_t s_speed_control_state{0};
 	std::atomic<float> s_flow_scale{0.5f};
 	std::atomic_bool s_performance{true};
+	std::atomic_bool s_lsfg4{false};
 	std::atomic_bool s_high_refresh{false};
 	std::atomic<uint8_t> s_mode{static_cast<uint8_t>(SwitchLSFGMode::Adaptive)};
 	std::atomic_uint32_t s_multiplier{2};
@@ -90,6 +92,13 @@ const char* SwitchLSFG_DllPath()
 		SWITCH_LSFG_SHARED_DLL_PATH;
 }
 
+bool SwitchLSFG_RunsLsfg4()
+{
+	// (a DLL that still has half precision is older than LSFG 4)
+	static const bool old_dll = lsfg::dll_has_half_precision(SwitchLSFG_DllPath());
+	return s_lsfg4.load(std::memory_order_acquire) && !old_dll;
+}
+
 void SwitchLSFG_ReloadRuntimeSettings()
 {
 	// Open MAKO post-processing (always live, independent of Lossless.dll).
@@ -105,6 +114,7 @@ void SwitchLSFG_ReloadRuntimeSettings()
 	s_flow_scale.store(FlowScale(Host::GetFloatSettingValue("Switch", "FrameGenerationFlowScale", 0.25f)), std::memory_order_release);
 #endif
 	s_performance.store(Host::GetBoolSettingValue("Switch", "FrameGenerationPerformance", true), std::memory_order_release);
+	s_lsfg4.store(Host::GetStringSettingValue("Switch", "FrameGenerationModel", "3") == "4", std::memory_order_release);
 	const SwitchLSFGMode mode = ParseMode(Host::GetStringSettingValue("Switch", "FrameGenerationMode", "adaptive"));
 	s_mode.store(static_cast<uint8_t>(mode), std::memory_order_release);
 
@@ -150,8 +160,8 @@ void SwitchLSFG_Configure(bool deko3d)
 	if (requested && !installed)
 		WARNING_LOG("LSFG: {} is missing, frame generation stays off", dll_path);
 	else if (prepared)
-		INFO_LOG("LSFG: prepared ({}, mode {}, {}x, target {}, flow {}, {}, fp16 {})",
-			deko3d ? "DK3D" : "Vulkan", ModeName(static_cast<SwitchLSFGMode>(s_mode.load())),
+		INFO_LOG("LSFG: prepared ({}, LSFG {} wanted, mode {}, {}x, target {}, flow {}, {}, fp16 {})",
+			deko3d ? "DK3D" : "Vulkan", s_lsfg4.load() ? "4" : "3.1", ModeName(static_cast<SwitchLSFGMode>(s_mode.load())),
 			s_multiplier.load(), s_target_fps.load(),
 			s_flow_scale.load(), s_performance.load() ? "performance" : "quality",
 			s_fp16.load() ? "requested" : "off");
@@ -178,6 +188,7 @@ SwitchLSFGState SwitchLSFG_PollState()
 	state.reset_session = s_reset_session.exchange(false, std::memory_order_acq_rel);
 	state.flow_scale = s_flow_scale.load(std::memory_order_acquire);
 	state.performance = s_performance.load(std::memory_order_acquire);
+	state.lsfg4 = s_lsfg4.load(std::memory_order_acquire);
 	state.high_refresh = s_high_refresh.load(std::memory_order_acquire);
 	state.mode = static_cast<SwitchLSFGMode>(s_mode.load(std::memory_order_acquire));
 	state.multiplier = s_multiplier.load(std::memory_order_acquire);

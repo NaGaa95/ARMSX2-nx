@@ -31,10 +31,13 @@ typedef struct LsfgNxCreateInfo {
   bool performance_mode;
   uint32_t max_generated_frames; /* 1..3 (2x..4x) */
   bool allow_fp16;               /* true only when shaderFloat16 is enabled on device */
+  bool allow_lsfg4;              /* LSFG 4 if the DLL has it, else LSFG 3.1 */
 } LsfgNxCreateInfo;
 
 LsfgNxRuntime *lsfg_nx_create(const LsfgNxCreateInfo *info);
 void lsfg_nx_destroy(LsfgNxRuntime *runtime);
+/* Whether it runs LSFG 4. */
+bool lsfg_nx_uses_lsfg4(const LsfgNxRuntime *runtime);
 void lsfg_nx_reset_history(LsfgNxRuntime *runtime);
 
 bool lsfg_nx_present(LsfgNxRuntime *runtime, VkQueue queue,

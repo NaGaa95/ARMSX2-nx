@@ -39,6 +39,7 @@ namespace
 	uint32_t s_runtime_capacity = 0;
 	float s_runtime_flow_scale = 0.0f;
 	bool s_runtime_performance = true;
+	bool s_runtime_lsfg4 = false;
 	bool s_runtime_fp16 = false;
 
 	// Whether the last present went through the bridge: after passthrough its history is stale.
@@ -90,7 +91,7 @@ namespace
 		const bool allow_fp16 = state.fp16 && s_device_fp16_enabled;
 		if (s_runtime &&
 			(s_runtime_capacity != capacity || s_runtime_flow_scale != state.flow_scale ||
-				s_runtime_performance != state.performance || s_runtime_fp16 != allow_fp16))
+				s_runtime_performance != state.performance || s_runtime_lsfg4 != state.lsfg4 || s_runtime_fp16 != allow_fp16))
 		{
 			DestroyRuntime();
 			s_init_attempted = false;
@@ -119,6 +120,7 @@ namespace
 			.performance_mode = state.performance,
 			.max_generated_frames = capacity,
 			.allow_fp16 = allow_fp16,
+			.allow_lsfg4 = state.lsfg4,
 		};
 		s_runtime = lsfg_nx_create(&info);
 		if (s_runtime)
@@ -126,9 +128,10 @@ namespace
 			s_runtime_capacity = capacity;
 			s_runtime_flow_scale = state.flow_scale;
 			s_runtime_performance = state.performance;
+			s_runtime_lsfg4 = state.lsfg4;
 			s_runtime_fp16 = allow_fp16;
-			INFO_LOG("LSFG: lsfg-vk ready at {}x{} (cap {}x, flow {}, {}, {})",
-				s_extent.width, s_extent.height, capacity + 1u, state.flow_scale,
+			INFO_LOG("LSFG: lsfg-vk ready with LSFG {} at {}x{} (cap {}x, flow {}, {}, {})",
+				lsfg_nx_uses_lsfg4(s_runtime) ? "4" : "3.1", s_extent.width, s_extent.height, capacity + 1u, state.flow_scale,
 				state.performance ? "performance" : "quality", allow_fp16 ? "fp16" : "fp32");
 		}
 		else

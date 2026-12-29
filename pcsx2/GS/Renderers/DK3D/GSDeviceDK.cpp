@@ -2219,10 +2219,12 @@ void GSDeviceDK::UpdateFrameGeneration()
 	config.flowDenominator = state.flow_scale >= 1.0f ? 1u : state.flow_scale >= 0.5f ? 2u : 4u;
 	config.generatedFrames = SwitchLSFGScheduler::RequiredGeneratedCapacity(sched_cfg);
 	config.useFp16 = m_lsfg_prepared_fp16;
+	config.lsfg4 = m_lsfg_prepared_lsfg4;
 
-	const u32 shader_slot = (config.performance ? 1u : 0u) | (state.fp16 ? 2u : 0u);
+	const u32 shader_slot = (config.performance ? 1u : 0u) | (state.fp16 ? 2u : 0u) | (state.lsfg4 ? 4u : 0u);
 	const bool shader_opts_changed =
-		(config.performance != m_lsfg_config.performance) || (state.fp16 != m_lsfg_state.fp16);
+		(config.performance != m_lsfg_config.performance) || (state.fp16 != m_lsfg_state.fp16) ||
+		(state.lsfg4 != m_lsfg_state.lsfg4);
 	const bool changed = shader_opts_changed ||
 		config.flowDenominator != m_lsfg_config.flowDenominator ||
 		config.generatedFrames != m_lsfg_config.generatedFrames ||
@@ -2240,12 +2242,14 @@ void GSDeviceDK::UpdateFrameGeneration()
 		// Cancel any in-flight prepare for a different variant; if the newly selected variant is
 		// already in our session cache we restore it immediately below with zero wait.
 		if (m_lsfg_preparing &&
-			(m_lsfg_preparation_performance != config.performance || m_lsfg_preparation_fp16 != state.fp16))
+			(m_lsfg_preparation_performance != config.performance || m_lsfg_preparation_fp16 != state.fp16 ||
+				m_lsfg_preparation_lsfg4 != state.lsfg4))
 		{
 			m_lsfg_preparation_cancel.store(true, std::memory_order_release);
 		}
 		m_lsfg_shader_directory.clear();
 		m_lsfg_prepared_fp16 = false;
+		m_lsfg_prepared_lsfg4 = false;
 	}
 	m_lsfg_config = config;
 	m_lsfg_state = state;
@@ -2267,17 +2271,19 @@ void GSDeviceDK::UpdateFrameGeneration()
 			if (m_lsfg_prepared.error.empty())
 			{
 				const u32 finished_slot =
-					(m_lsfg_preparation_performance ? 1u : 0u) | (m_lsfg_preparation_fp16 ? 2u : 0u);
+					(m_lsfg_preparation_performance ? 1u : 0u) | (m_lsfg_preparation_fp16 ? 2u : 0u) |
+					(m_lsfg_preparation_lsfg4 ? 4u : 0u);
 				m_lsfg_shader_cache[finished_slot].directory = std::move(m_lsfg_prepared.directory);
 				m_lsfg_shader_cache[finished_slot].used_fp16 = m_lsfg_prepared.usedFp16;
-				Console.WriteLn("LSFG: shaders ready in %s (%s, cache %s, dll+sha256=%ums, %s=%ums)",
-					m_lsfg_shader_cache[finished_slot].directory.c_str(),
+				m_lsfg_shader_cache[finished_slot].used_lsfg4 = m_lsfg_prepared.usedLsfg4;
+				Console.WriteLn("LSFG: LSFG %s shaders ready in %s (%s, cache %s, dll+sha256=%ums, %s=%ums)",
+					m_lsfg_prepared.usedLsfg4 ? "4" : "3.1", m_lsfg_shader_cache[finished_slot].directory.c_str(),
 					m_lsfg_prepared.usedFp16 ? "fp16" : "fp32",
 					m_lsfg_prepared.cacheHit ? "HIT" : "MISS", m_lsfg_prepared.readHashMs,
 					m_lsfg_prepared.cacheHit ? "load" : "compile", m_lsfg_prepared.prepareMs);
 			}
 			else if (state.enabled && m_lsfg_preparation_performance == config.performance &&
-					 m_lsfg_preparation_fp16 == state.fp16)
+					 m_lsfg_preparation_fp16 == state.fp16 && m_lsfg_preparation_lsfg4 == state.lsfg4)
 			{
 				m_lsfg_failed = true;
 				Console.Error("LSFG: shader preparation failed: %s", m_lsfg_prepared.error.c_str());
@@ -2285,12 +2291,14 @@ void GSDeviceDK::UpdateFrameGeneration()
 		}
 	}
 
-	// Restore instantly from the in-memory session cache if this (performance, fp16) variant was already prepared.
+	// Restore instantly from the in-memory session cache if this (performance, fp16, lsfg4) variant was already prepared.
 	if (m_lsfg_shader_directory.empty() && !m_lsfg_shader_cache[shader_slot].directory.empty())
 	{
 		m_lsfg_shader_directory = m_lsfg_shader_cache[shader_slot].directory;
 		m_lsfg_prepared_fp16 = m_lsfg_shader_cache[shader_slot].used_fp16;
 		m_lsfg_config.useFp16 = m_lsfg_prepared_fp16;
+		m_lsfg_prepared_lsfg4 = m_lsfg_shader_cache[shader_slot].used_lsfg4;
+		m_lsfg_config.lsfg4 = m_lsfg_prepared_lsfg4;
 	}
 
 	// Pre-warm shaders in the background as soon as LSFG is prepared in the launcher (e.g. during
@@ -2302,13 +2310,14 @@ void GSDeviceDK::UpdateFrameGeneration()
 		m_lsfg_preparing = true;
 		m_lsfg_preparation_performance = config.performance;
 		m_lsfg_preparation_fp16 = state.fp16;
+		m_lsfg_preparation_lsfg4 = state.lsfg4;
 		m_lsfg_preparation_cancel.store(false, std::memory_order_release);
 		m_lsfg_preparation_done.store(false, std::memory_order_release);
 		m_lsfg_preparation_thread.SetStackSize(4 * 1024 * 1024);
-		m_lsfg_preparation_thread.Start([this, performance = config.performance, fp16 = state.fp16]() {
+		m_lsfg_preparation_thread.Start([this, performance = config.performance, fp16 = state.fp16, lsfg4 = state.lsfg4]() {
 			Threading::SetNameOfCurrentThread("LSFG shaders");
 			m_lsfg_prepared = Deko3DLSFG::PrepareShaders(
-				performance, fp16, m_lsfg_preparation_cancel, SwitchLSFG_DllPath(), SWITCH_LSFG_DEKO_CACHE_ROOT);
+				performance, fp16, lsfg4, m_lsfg_preparation_cancel, SwitchLSFG_DllPath(), SWITCH_LSFG_DEKO_CACHE_ROOT);
 			m_lsfg_preparation_done.store(true, std::memory_order_release);
 		});
 	}
@@ -2343,6 +2352,7 @@ void GSDeviceDK::UpdateFrameGeneration()
 	if (!m_lsfg_generator && !m_lsfg_shader_directory.empty())
 	{
 		m_lsfg_config.useFp16 = m_lsfg_prepared_fp16;
+		m_lsfg_config.lsfg4 = m_lsfg_prepared_lsfg4;
 		Deko3DLSFG::Services services;
 		services.device = m_device;
 		services.scratchPerWarp = LSFG_SCRATCH_PER_WARP;

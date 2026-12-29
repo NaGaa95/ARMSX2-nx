@@ -44,6 +44,7 @@
 #include "ui_kit.h"
 #include "ui_text.h"
 #include "SwitchStorage.h"
+#include "lsfg/dll.hpp"
 
 #include <usbhsfs.h>
 #ifdef __SWITCH2__
@@ -623,6 +624,8 @@ static const SettingHelpEntry SETTING_HELP[] = {
 #else
    "Synthesizes intermediate frames from user-supplied Lossless.dll for smoother 2x or adaptive 60 Hz presentation (NTSC 30 and PAL 25 FPS). It does not increase emulation speed and may add artifacts or latency. Available with Vulkan and Deko3D. Open the in-game quick menu with L + R + Plus to toggle generated frames."},
 #endif
+  {FRAMEGEN_MODEL_KEY, "Frame generation model",
+   "Chooses which of Lossless Scaling's models makes the extra frames. LSFG 4 needs the Lossless.dll of Lossless Scaling 3.3 or later; with an older one, LSFG 3.1 runs."},
   {FRAMEGEN_MODE_KEY, "Frame generation scheduler",
    "Adaptive dynamically paces integer and fractional frames (e.g. PAL 25->60 Hz or variable framerates) to hit the target FPS and passes native-rate games through with zero overhead. Fixed (2x-4x) uses a locked multiplier clamped to display refresh."},
   {FRAMEGEN_MULTIPLIER_KEY, "Frame generation multiplier",
@@ -3354,6 +3357,18 @@ static bool lsfgDllInstalled() {
   return installed;
 }
 
+// Whether half precision (FP16) does something: Lossless Scaling 3.3 and later have no shaders for it.
+static bool lsfgDllHasFp16() {
+  static bool has=false;
+  static Uint32 checked=0;
+  const Uint32 now=SDL_GetTicks();
+  if(!checked||now-checked>=1000){
+    has=lsfg::dll_has_half_precision(regularFileExists(LSFG_SHARED_DLL)?LSFG_SHARED_DLL:LSFG_DLL);
+    checked=now?now:1;
+  }
+  return has;
+}
+
 // A status row's verdict: green when the console is set up as intended.
 static bool statusRowOk([[maybe_unused]] const Opt &o) {
 #ifndef __SWITCH2__
@@ -3786,6 +3801,12 @@ static void optActivate(const Opt &o,const SDL_FRect &row) {
 }
 
 static int s_setSel[2][SCR_COUNT]{};
+// Whether LSFG 4 runs: a Lossless.dll that still has half precision is older, and runs LSFG 3.1 instead.
+// LSFG 4 has no lighter shaders, so Performance mode does nothing for it.
+static bool lsfg4Runs() {
+  return !strcmp(iniGet(FRAMEGEN_MODEL_KEY,"3"),"4") && !lsfgDllHasFp16();
+}
+
 static bool optVisible(const Opt &o) {
   if(o.type==OT_SUBMENU){
     if(const char *key=MultitapKeyForControllerScreen(o.sub)){
@@ -3797,10 +3818,11 @@ static bool optVisible(const Opt &o) {
   const bool lsfgOn=strcmp(iniGet(FRAMEGEN_KEY,"false"),"true")==0;
   const bool fixedMode=strcmp(iniGet(FRAMEGEN_MODE_KEY,"adaptive"),"fixed")==0;
   const bool makoScalerOn=strcmp(iniGet(MAKO_SCALER_KEY,"false"),"true")==0;
-  if(!strcmp(o.key,FRAMEGEN_MODE_KEY)||!strcmp(o.key,FRAMEGEN_FLOW_KEY)||
-     !strcmp(o.key,FRAMEGEN_PERFORMANCE_KEY)||!strcmp(o.key,FRAMEGEN_FP16_KEY)||
+  if(!strcmp(o.key,FRAMEGEN_MODEL_KEY)||!strcmp(o.key,FRAMEGEN_MODE_KEY)||!strcmp(o.key,FRAMEGEN_FLOW_KEY)||
      !strcmp(o.key,FRAMEGEN_120HZ_KEY))
     return lsfgOn;
+  if(!strcmp(o.key,FRAMEGEN_PERFORMANCE_KEY)) return lsfgOn && !lsfg4Runs();
+  if(!strcmp(o.key,FRAMEGEN_FP16_KEY)) return lsfgOn && lsfgDllHasFp16();
   if(!strcmp(o.key,FRAMEGEN_MULTIPLIER_KEY)) return lsfgOn && fixedMode;
   if(!strcmp(o.key,FRAMEGEN_TARGET_FPS_KEY)) return lsfgOn && !fixedMode;
   if(!strcmp(o.key,MAKO_SHARPNESS_KEY)) return makoScalerOn;

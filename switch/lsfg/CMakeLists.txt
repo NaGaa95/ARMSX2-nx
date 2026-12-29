@@ -2,6 +2,9 @@
 # SwitchLSFGVulkan.cpp build with the emulator (pcsx2/CMakeLists.txt); these libraries hold the third-party parts, which
 # report errors with exceptions.
 
+# Lossless Scaling 3.3's shaders and LSFG 4, for both.
+add_subdirectory("${CMAKE_SOURCE_DIR}/3rdparty/lsfg-shared" "${CMAKE_BINARY_DIR}/3rdparty/lsfg-shared" EXCLUDE_FROM_ALL)
+
 if(USE_VULKAN)
 	# lsfg-vk (from PPSSPP-nx's ext/lsfg-vk) behind lsfg_bridge: it borrows the core's device and queue.
 	file(GLOB_RECURSE SWITCH_LSFG_VK_SOURCES CONFIGURE_DEPENDS
@@ -14,7 +17,7 @@ if(USE_VULKAN)
 		"${CMAKE_SOURCE_DIR}/3rdparty/lsfg-vk/lsfg-vk-common/include"
 		"${CMAKE_SOURCE_DIR}/3rdparty/lsfg-vk/lsfg-vk-backend/include"
 		"${CMAKE_SOURCE_DIR}/3rdparty/lsfg-vk/lsfg-vk-backend/src")
-	target_link_libraries(SwitchLsfgVulkan PRIVATE vulkan-headers)
+	target_link_libraries(SwitchLsfgVulkan PRIVATE lsfg-shared vulkan-headers)
 	target_compile_definitions(SwitchLsfgVulkan PRIVATE VK_USE_PLATFORM_VI_NN VK_NO_PROTOTYPES ARMSX2_LSFG_VULKAN_DISPATCH)
 	target_compile_options(SwitchLsfgVulkan PRIVATE -fexceptions)
 endif()

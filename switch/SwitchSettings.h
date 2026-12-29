@@ -73,6 +73,7 @@ inline constexpr char CHEATS_KEY[] = "EmuCore/EnableCheats";
 // LSFG frame generation & open MAKO post-processing (switch/lsfg): prepared at launch here, LSFG toggled per session from the quick menu.
 inline constexpr char FRAMEGEN_KEY[] = "Switch/FrameGeneration";
 inline constexpr char FRAMEGEN_MODE_KEY[] = "Switch/FrameGenerationMode";
+inline constexpr char FRAMEGEN_MODEL_KEY[] = "Switch/FrameGenerationModel";
 inline constexpr char FRAMEGEN_MULTIPLIER_KEY[] = "Switch/FrameGenerationMultiplier";
 inline constexpr char FRAMEGEN_TARGET_FPS_KEY[] = "Switch/FrameGenerationTargetFps";
 inline constexpr char FRAMEGEN_FLOW_KEY[] = "Switch/FrameGenerationFlowScale";
@@ -194,6 +195,7 @@ inline constexpr Choice C_achievements_position[] = {{"Top left","0"}, {"Top cen
 inline constexpr Choice C_network[] = {{"Sockets","Sockets"}, {"Local Link","Local Link"}};
 inline constexpr Choice C_dns[] = {{"Manual","Manual"}, {"Automatic","Auto"}, {"Internal","Internal"}};
 inline constexpr Choice C_flow[] = {{"Quarter resolution","0.25"}, {"Half resolution","0.5"}, {"Full resolution","1"}};
+inline constexpr Choice C_fg_model[] = {{"LSFG 3.1","3"}, {"LSFG 4","4"}};
 inline constexpr Choice C_fg_mode[] = {
   {"Adaptive","adaptive"},
   {"Fixed","fixed"},
@@ -639,6 +641,7 @@ inline constexpr Opt S_framegen[] = {
   O_BOOT("LSFG (Vulkan / Deko3D)", FRAMEGEN_KEY, C_bool, "false"),
 #endif
   O_STATUS("Lossless.dll"),
+  O_CHOICEG("Model", FRAMEGEN_MODEL_KEY, C_fg_model, "3", FRAMEGEN_KEY, "false"),
   O_CHOICEG("Frame generation mode", FRAMEGEN_MODE_KEY, C_fg_mode, "adaptive", FRAMEGEN_KEY, "false"),
   O_CHOICEG("Multiplier", FRAMEGEN_MULTIPLIER_KEY, C_fg_mult, "2", FRAMEGEN_KEY, "false"),
   O_CHOICEG("Adaptive target FPS", FRAMEGEN_TARGET_FPS_KEY, C_fg_target, "0", FRAMEGEN_KEY, "false"),

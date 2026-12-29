@@ -106,7 +106,7 @@ struct LsfgNxRuntime {
         };
 
         backend = std::make_unique<lsfgvk::backend::Instance>(
-            borrowed, std::filesystem::path(info.shader_dll_path), info.allow_fp16);
+            borrowed, std::filesystem::path(info.shader_dll_path), info.allow_fp16, info.allow_lsfg4);
         context = &backend->openLocalContext(
             extent.width, extent.height,
             false, 1.0F / flowScale, info.performance_mode, genCapacity,
@@ -133,6 +133,10 @@ struct LsfgNxRuntime {
     [[nodiscard]] bool handles(VkSwapchainKHR candidate) const {
         return candidate == swapchain;
     }
+
+	[[nodiscard]] bool usesLsfg4() const {
+		return backend->usesLsfg4();
+	}
 
 	void resetHistory() {
 		historyValid = false;
@@ -412,6 +416,10 @@ extern "C" LsfgNxRuntime *lsfg_nx_create(const LsfgNxCreateInfo *info) {
 
 extern "C" void lsfg_nx_destroy(LsfgNxRuntime *runtime) {
     delete runtime;
+}
+
+extern "C" bool lsfg_nx_uses_lsfg4(const LsfgNxRuntime *runtime) {
+	return runtime && runtime->usesLsfg4();
 }
 
 extern "C" void lsfg_nx_reset_history(LsfgNxRuntime *runtime) {

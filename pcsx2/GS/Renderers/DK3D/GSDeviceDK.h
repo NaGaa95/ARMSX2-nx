@@ -491,10 +491,12 @@ private:
 	{
 		std::string directory;
 		bool used_fp16 = false;
+		bool used_lsfg4 = false;
 	};
-	PreparedShaderCacheEntry m_lsfg_shader_cache[4]; // indexed by (performance ? 1 : 0) | (fp16 ? 2 : 0)
+	PreparedShaderCacheEntry m_lsfg_shader_cache[8]; // indexed by (performance ? 1 : 0) | (fp16 ? 2 : 0) | (lsfg4 ? 4 : 0)
 	std::string m_lsfg_shader_directory;
 	bool m_lsfg_prepared_fp16 = false;
+	bool m_lsfg_prepared_lsfg4 = false;
 	// The shaders are made on the console from Lossless.dll, once per DLL and setting, on a thread of their own.
 	Threading::Thread m_lsfg_preparation_thread;
 	std::atomic_bool m_lsfg_preparation_cancel{false};
@@ -502,6 +504,7 @@ private:
 	bool m_lsfg_preparing = false;
 	bool m_lsfg_preparation_performance = true;
 	bool m_lsfg_preparation_fp16 = false;
+	bool m_lsfg_preparation_lsfg4 = false;
 	Deko3DLSFG::PreparedShaders m_lsfg_prepared;
 #endif
 #endif

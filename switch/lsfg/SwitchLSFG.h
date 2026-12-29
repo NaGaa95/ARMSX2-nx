@@ -26,6 +26,8 @@ inline constexpr const char* SWITCH_LSFG_DEKO_CACHE_ROOT = "/switch/armsx2-nx/ca
 
 // The DLL in use: the shared one, or ARMSX2-nx's own when only that one is there.
 const char* SwitchLSFG_DllPath();
+// LSFG 4 is chosen and Lossless.dll is new enough to have it. Performance mode does nothing for it.
+bool SwitchLSFG_RunsLsfg4();
 
 // Reads the launcher's settings and checks for the DLL. The Vulkan core calls it before it creates its Vulkan instance.
 void SwitchLSFG_Configure(bool deko3d);
@@ -45,6 +47,7 @@ struct SwitchLSFGState
 	uint32_t speed_control_state = 0; // changes with every fast-forward transition
 	float flow_scale = 0.5f; // the optical-flow resolution: 0.25, 0.5 or 1
 	bool performance = true;
+	bool lsfg4 = false; // LSFG 4 if Lossless.dll has it, else LSFG 3.1
 	bool high_refresh = false; // the 120 Hz Docked Mode option (Switch 2)
 	SwitchLSFGMode mode = SwitchLSFGMode::Adaptive;
 	uint32_t multiplier = 2; // 2..4 (Fixed multiplier or Adaptive max multiplier)
