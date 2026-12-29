@@ -3465,6 +3465,11 @@ static ui::Row optionRow(const Opt &o) {
   if(isSwitchOption(o)){
     row.kind=ui::Row::Toggle;
     row.on=!strcmp(o.ch[choiceIdx(o)].label,"On");
+    if(isCpuBoostOption(o)){
+      row.kind=ui::Row::Card;
+      row.value=tr(row.on?"On":"Off");
+      row.detail=tr("Higher CPU clock, lower GPU clock");
+    }
     return row;
   }
   char value[256]; optValue(o,value,sizeof(value));
@@ -3832,7 +3837,7 @@ static void runSettings(int scr, const char *ctx) {
   ui::List list;
   const auto row=[&](int index){ return optionRow(S.opts[index]); };
   const PageScope page([&]{
-    list.Layout(drawPageFrame(tr(S.title),ctx?ctx:""),S.n,{},g_rail!=nullptr);
+    list.Layout(drawPageFrame(tr(S.title),ctx?ctx:""),S.n,{},g_rail!=nullptr,S.n&&isCpuBoostOption(S.opts[0]));
     drawRows(list,sel,row);
   });
   for(;;){
