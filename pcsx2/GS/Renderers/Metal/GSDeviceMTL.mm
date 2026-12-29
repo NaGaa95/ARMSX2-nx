@@ -1392,7 +1392,6 @@ bool GSDeviceMTL::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
 	m_features.provoking_vertex_last = false;
 	m_features.point_expand = true;
 	m_features.line_expand = false;
-	m_features.prefer_new_textures = true;
 	// Only Apple9 and some iPads sample BC on iOS; without it the replacement loader decodes on the CPU.
 	m_features.dxt_textures = [m_dev.dev supportsBCTextureCompression];
 	m_features.bptc_textures = m_features.dxt_textures;
@@ -1708,8 +1707,11 @@ void GSDeviceMTL::Destroy()
 { @autoreleasepool {
 	FlushEncoders();
 	DestroyShaderChain();
-	std::lock_guard<std::mutex> guard(m_backref->first);
-	m_backref->second = nullptr;
+	{
+		// DestroySurface() waits for the main thread, which can itself be waiting for a completion handler.
+		std::lock_guard<std::mutex> guard(m_backref->first);
+		m_backref->second = nullptr;
+	}
 
 	GSDevice::Destroy();
 	GSDeviceMTL::DestroySurface();
@@ -1815,7 +1817,10 @@ GSDevice::PresentResult GSDeviceMTL::DoBeginPresent(bool frame_skip)
 	if (frame_skip || m_window_info.type == WindowInfo::Type::Surfaceless || !g_gs_device)
 	{
 		ImGui::EndFrame();
-		if (frame_skip && GSGetPresentCapRenderSkip() && !GSGetPresentCapSuspended())
+		// Without a window no present ever submits, so the work would pile up until Metal aborts.
+		if (m_window_info.type == WindowInfo::Type::Surfaceless)
+			FlushEncoders();
+		else if (frame_skip && GSGetPresentCapRenderSkip() && !GSGetPresentCapSuspended())
 		{
 			// Keep compatible work in one command buffer across capped frames. This
 			// reduces submission and tile load/store overhead at 20/15/12 FPS while

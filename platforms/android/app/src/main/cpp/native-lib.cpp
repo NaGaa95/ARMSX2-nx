@@ -83,6 +83,7 @@
 #include "ps2/BiosTools.h"
 #include "BuildVersion.h"
 #include "native-lib.h"
+#include "game_panels.h"
 #include "libchdr/chd.h"
 #include <zlib.h>
 #include <algorithm>
@@ -91,6 +92,7 @@
 
 #include "common/HostSys.h"
 #include <cctype>
+#include <cerrno>
 #include <condition_variable>
 #include <deque>
 #include <future>
@@ -1910,7 +1912,7 @@ Java_kr_co_iefriends_pcsx2_NativeApp_setFmvAspectRatio(JNIEnv *env, jclass clazz
 extern "C"
 JNIEXPORT void JNICALL
 Java_kr_co_iefriends_pcsx2_NativeApp_speedhackLimitermode(JNIEnv *env, jclass clazz,
-                                                          jint p_value, jint multiplier) {
+                                                          jint p_value, jint multiplier, jboolean fast_forward_requested) {
     // Enum values match LimiterModeType (Config.h:267):
     //   0 Nominal, 1 Turbo, 2 Slomo, 3 Unlimited.
     // Called from Android UI/input threads. SetLimiterMode updates VM timing state and
@@ -1924,7 +1926,7 @@ Java_kr_co_iefriends_pcsx2_NativeApp_speedhackLimitermode(JNIEnv *env, jclass cl
         case 3: mode = LimiterModeType::Unlimited; break;
         default: return;
     }
-    Host::RunOnCPUThread([mode, multiplier]() mutable {
+    Host::RunOnCPUThread([mode, multiplier, fast_forward_requested]() mutable {
         if (!VMManager::HasValidVM())
             return;
 
@@ -1937,7 +1939,7 @@ Java_kr_co_iefriends_pcsx2_NativeApp_speedhackLimitermode(JNIEnv *env, jclass cl
 
         if (mode == LimiterModeType::Turbo)
             EmuConfig.EmulationSpeed.TurboScalar = std::clamp(static_cast<float>(multiplier), 2.0f, 10.0f);
-        VMManager::SetLimiterMode(mode);
+        VMManager::SetLimiterMode(mode, fast_forward_requested);
     });
 }
 
@@ -2768,6 +2770,10 @@ Java_kr_co_iefriends_pcsx2_NativeApp_setEnabledPatches(
         return JNI_TRUE;
     }
 
+    // No file was found for the game. With its card out that says nothing.
+    if (!serial.empty() && !FileSystem::DirectoryIsReadable(EmuFolders::GameSettings.c_str()))
+        return JNI_FALSE;
+
     // The base list is matched BY NAME against every game, so a name added here would arm the
     // identically-named group in any of them. Names are only taken out.
     if (!enabled.empty() || !disabled.empty())
@@ -3150,6 +3156,7 @@ static std::string s_last_boot_error;
 // The VMBootResult of the last boot that failed, 0 (StartupSuccess) when it did not. The frontend picks
 // its own advice by it (NativeApp.BOOT_RESULT_*). Guarded by s_last_boot_error_mutex.
 static int s_last_boot_result = 0;
+static Error::Type s_last_boot_file_error = Error::Type::None;
 static_assert(static_cast<int>(VMBootResult::StartupSuccess) == 0 &&
                   static_cast<int>(VMBootResult::StartupFailure) == 1 &&
                   static_cast<int>(VMBootResult::BIOSNotFound) == 3 &&
@@ -3209,6 +3216,22 @@ JNIEXPORT jint JNICALL
 Java_kr_co_iefriends_pcsx2_NativeApp_getLastBootResult(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(s_last_boot_error_mutex);
     return static_cast<jint>(s_last_boot_result);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_kr_co_iefriends_pcsx2_NativeApp_getLastBootFileError(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(s_last_boot_error_mutex);
+    // NativeApp.FILE_*; keep the common Error enum independent of the Java ABI.
+    switch (s_last_boot_file_error)
+    {
+        case Error::Type::FileUnavailable: return 1;
+        case Error::Type::PermissionDenied: return 2;
+        case Error::Type::EmptyFile: return 3;
+        case Error::Type::UnknownFileSize: return 4;
+        case Error::Type::UnrecognizedFormat: return 5;
+        case Error::Type::ReadFailed: return 6;
+        default: return 0;
+    }
 }
 
 /// The JVS_MODE a game ID's cabinet uses (0 generic, 1 light gun, 2 fighting, 3 racing, 4 drums,
@@ -4157,6 +4180,7 @@ static void PostMaliSX2NoticeIfDue() {
 
 void Host::OnGameChanged(const std::string& title, const std::string& elf_override, const std::string& disc_path,
                          const std::string& disc_serial, u32 disc_crc, u32 current_crc) {
+    GamePanelHost::OnGameChanged(elf_override, disc_serial, current_crc);
     const bool game_loaded = current_crc != 0 || !disc_path.empty() || !title.empty();
 
     // Free-software / anti-resale notice on each game boot, rendered through PCSX2's own OSD (the
@@ -4204,6 +4228,8 @@ void Host::PumpMessagesOnCPUThread() {
 
     for (auto& function : queue)
         function();
+
+    GamePanelHost::Update();
 
 #ifdef ARMSX2_USE_OBOE
     if (VMManager::HasValidVM())
@@ -4308,9 +4334,12 @@ int FileSystem::OpenFDFileContent(const char* filename)
 {
     JNIEnv* env = GetJavaFileEnv(s_openContentUri_mid);
     if (env == nullptr)
+    {
+        errno = EIO;
         return -1;
+    }
 
-    int fd = -1;
+    int fd = -EIO;
     jstring j_filename = env->NewStringUTF(filename);
     if (j_filename != nullptr)
     {
@@ -4320,7 +4349,12 @@ int FileSystem::OpenFDFileContent(const char* filename)
     if (env->ExceptionCheck())
     {
         env->ExceptionClear();
-        fd = -1;
+        fd = -EIO;
+    }
+    if (fd < 0)
+    {
+        errno = -fd;
+        return -1;
     }
     return fd;
 }
@@ -4368,6 +4402,7 @@ Java_kr_co_iefriends_pcsx2_NativeApp_runVMThread(JNIEnv *env, jclass clazz,
         std::lock_guard<std::mutex> lock(s_last_boot_error_mutex);
         s_last_boot_error.clear();
         s_last_boot_result = 0;
+        s_last_boot_file_error = Error::Type::None;
     }
 
     const char* error;
@@ -4543,6 +4578,7 @@ Java_kr_co_iefriends_pcsx2_NativeApp_runVMThread(JNIEnv *env, jclass clazz,
         std::lock_guard<std::mutex> lock(s_last_boot_error_mutex);
         s_last_boot_error = boot_reports.empty() ? boot_error.GetDescription() : std::move(boot_reports);
         s_last_boot_result = static_cast<int>(boot_result);
+        s_last_boot_file_error = boot_error.GetType();
     }
     ////
     Host::PumpMessagesOnCPUThread();
@@ -5600,6 +5636,7 @@ void Host::OnVMDestroyed()
     s_android_pause = {};
     s_overlay_suppresses_audio = false;
     SPU2::SetOutputPauseSuppressed(false);
+    GamePanelHost::OnVMDestroyed();
 }
 
 void Host::OnVMPaused()
@@ -5620,10 +5657,12 @@ void Host::OnPerformanceMetricsUpdated()
 
 void Host::OnSaveStateLoading(const std::string_view filename)
 {
+    GamePanelHost::OnStateLoading();
 }
 
 void Host::OnSaveStateLoaded(const std::string_view filename, bool was_successful)
 {
+    GamePanelHost::OnStateLoaded();
     // The CPU thread, which the app created in Java.
     JNIEnv* env = nullptr;
     if (was_successful && s_jvm && s_onStateLoaded_mid &&
@@ -5632,6 +5671,11 @@ void Host::OnSaveStateLoaded(const std::string_view filename, bool was_successfu
         if (env->ExceptionCheck())
             env->ExceptionClear();
     }
+}
+
+void Host::OnSaveStateSaving(const std::string_view filename)
+{
+    GamePanelHost::OnStateSaving();
 }
 
 void Host::OnSaveStateSaved(const std::string_view filename)
@@ -6445,9 +6489,6 @@ static void FillGameIniClaims(INISettingsInterface& ini, const GameIniClaims& cl
 // Finish a per-game write: claims filled in, empty sections dropped, and the file deleted when
 // nothing is left in it (FullscreenUI parity). [what] only labels the log line.
 static bool CommitGameIniExport(INISettingsInterface& ini, const GameIniClaims& claims, const char* what) {
-    Error error;
-    bool ok = true;
-
     FillGameIniClaims(ini, claims);
 
     // The [Patches]/[Cheats] enable lists are preserved by loading the file instead of starting
@@ -6458,14 +6499,9 @@ static bool CommitGameIniExport(INISettingsInterface& ini, const GameIniClaims& 
 
     ini.RemoveEmptySections();
     const bool empty = ini.IsEmpty();
-    if (empty) {
-        // No per-game overrides — remove the file entirely (FullscreenUI parity).
-        const std::string fn = ini.GetFileName();
-        if (FileSystem::FileExists(fn.c_str()))
-            ok = FileSystem::DeleteFilePath(fn.c_str(), &error);
-    } else {
-        ok = ini.Save(&error);
-    }
+    // With no per-game overrides the file goes entirely (FullscreenUI parity).
+    Error error;
+    const bool ok = ini.SaveOrDelete(&error);
     Console.WriteLnFmt("@@ANDROID_GAMEINI@@ {} {} patches={} cheats={} claims={}",
         what, empty ? "removed" : "saved", kept_patches, kept_cheats, claims.size());
     if (!ok)

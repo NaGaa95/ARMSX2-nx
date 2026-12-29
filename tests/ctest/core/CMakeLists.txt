@@ -76,6 +76,8 @@ add_pcsx2_test(core_test
 	savestate_preview_tests.cpp
 	settings_precedence_tests.cpp
 	settings_migration_tests.cpp
+	settings_storage_tests.cpp
+	storage_out.h
 	gsrunner_settings_tests.cpp
 	sdl_session_tests.cpp
 	headless_shot_tests.cpp
@@ -88,6 +90,113 @@ add_pcsx2_test(core_test
 	ee_cycle_rate_sampler_tests.cpp
 	memcard_folder_tests.cpp
 	embedded_resources_tests.cpp
+	GamePanelArtTestSupport.h
+	GamePanelTestSupport.h
+	GodOfWarTestSupport.h
+	NeedForSpeedTestSupport.h
+	game_panel_art_tests.cpp
+	copies_tests.cpp
+	game_panels_tests.cpp
+	grand_theft_auto_tests.cpp
+	god_of_war_2_tests.cpp
+	god_of_war_tests.cpp
+	snake_eater_tests.cpp
+	ace_combat_5_tests.cpp
+	sons_of_liberty_tests.cpp
+	armored_core_3_tests.cpp
+	jak_tests.cpp
+	jak_x_tests.cpp
+	katamari_tests.cpp
+	ultraman_tests.cpp
+	fifa_tests.cpp
+	warrior_within_tests.cpp
+	tekken_four_tests.cpp
+	hot_pursuit_tests.cpp
+	just_cause_tests.cpp
+	guitar_hero_tests.cpp
+	kung_fu_panda_tests.cpp
+	fatal_frame_tests.cpp
+	smack_down_tests.cpp
+	budokai_tests.cpp
+	burnout_revenge_tests.cpp
+	nascar_tests.cpp
+	bully_tests.cpp
+	dokapon_tests.cpp
+	wrath_of_cortex_tests.cpp
+	pa_rappa_tests.cpp
+	tekken_tag_tests.cpp
+	tenkaichi_tests.cpp
+	sly_3_tests.cpp
+	sly_cooper_tests.cpp
+	ultimate_alliance_tests.cpp
+	burnout_3_tests.cpp
+	gran_turismo_4_tests.cpp
+	colossus_tests.cpp
+	ratchet_clank_3_tests.cpp
+	ratchet_clank_tests.cpp
+	kingdom_hearts_2_tests.cpp
+	downhill_domination_tests.cpp
+	drakengard_tests.cpp
+	samurai_champloo_tests.cpp
+	batman_begins_tests.cpp
+	sonic_heroes_tests.cpp
+	sonic_riders_tests.cpp
+	spider_man_2002_tests.cpp
+	everybodys_golf_4_tests.cpp
+	ape_escape_2_tests.cpp
+	manhunt_2_tests.cpp
+	sopranos_tests.cpp
+	sonic_unleashed_tests.cpp
+	resident_evil_4_tests.cpp
+	god_hand_tests.cpp
+	godfather_tests.cpp
+	beyond_good_and_evil_tests.cpp
+	final_fantasy_x_tests.cpp
+	shaolin_monks_tests.cpp
+	devil_may_cry_2_tests.cpp
+	devil_may_cry_3_tests.cpp
+	dirge_of_cerberus_tests.cpp
+	kingdom_hearts_tests.cpp
+	okami_tests.cpp
+	onimusha_3_tests.cpp
+	onimusha_dawn_tests.cpp
+	onimusha_files_tests.cpp
+	out_run_2006_tests.cpp
+	persona_4_tests.cpp
+	digital_devil_saga_2_tests.cpp
+	tales_of_the_abyss_tests.cpp
+	driver_3_tests.cpp
+	true_crime_tests.cpp
+	fatal_frame_3_tests.cpp
+	xenosaga_tests.cpp
+	champions_of_norrath_tests.cpp
+	dark_alliance_tests.cpp
+	snowblind_tests.cpp
+	modern_combat_tests.cpp
+	call_of_duty_3_tests.cpp
+	valkyrie_profile_2_tests.cpp
+	devil_may_cry_tests.cpp
+	rogue_galaxy_tests.cpp
+	scarface_tests.cpp
+	spider_man_2_tests.cpp
+	ultimate_spider_man_tests.cpp
+	half_life_tests.cpp
+	lego_batman_tests.cpp
+	crash_twinsanity_tests.cpp
+	sin_tzu_tests.cpp
+	return_of_the_king_tests.cpp
+	spider_man_3_tests.cpp
+	dragon_quest_8_tests.cpp
+	black_tests.cpp
+	need_for_speed_tests.cpp
+	need_for_speed_carbon_tests.cpp
+	midnight_club_3_tests.cpp
+	need_for_speed_undercover_tests.cpp
+	need_for_speed_underground_tests.cpp
+	wipeout_fusion_tests.cpp
+	flat_out_2_tests.cpp
+	stuntman_tests.cpp
+	magna_carta_tests.cpp
 	namco_ic_card_tests.cpp
 	sanwa_crp_tests.cpp
 	card_file_tests.cpp

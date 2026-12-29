@@ -326,6 +326,13 @@ enum class LimiterModeType : u8
 	Unlimited,
 };
 
+enum class FastForwardResolutionMode : u8
+{
+	Auto,
+	Keep,
+	Native,
+};
+
 enum class GSRendererType : s8
 {
 	Auto = -1,
@@ -502,7 +509,7 @@ constexpr bool IsHardwareDownloadReadbackEnabled(GSHardwareDownloadMode mode)
 /// True when the EE thread services the readback itself instead of waiting on the GS thread.
 /// Both modes therefore need the GS thread synchronized around anything that reopens the
 /// renderer underneath them. NOTE: this says nothing about *what* gets read — Unsynchronized
-/// takes live local memory, Asynchronous takes the mutex-guarded CPU shadow — so it is not the
+/// takes live local memory, Asynchronous takes a copy of an earlier read — so it is not the
 /// right question to ask about the pipelined front-object split, which cares only about live
 /// reads. GS.cpp tests that directly.
 constexpr bool IsHardwareDownloadEEThreadRead(GSHardwareDownloadMode mode)
@@ -1075,6 +1082,7 @@ struct Pcsx2Config
 
 		// Android: time the game to the panel.
 		bool PanelSync = true;
+		FastForwardResolutionMode FastForwardResolution = FastForwardResolutionMode::Auto;
 
 		float FramerateNTSC = DEFAULT_FRAME_RATE_NTSC;
 		float FrameratePAL = DEFAULT_FRAME_RATE_PAL;
@@ -1329,7 +1337,6 @@ struct Pcsx2Config
 			MsgVoiceOff : 1,
 			MsgDMA : 1,
 			MsgAutoDMA : 1,
-			MsgCache : 1,
 			AccessLog : 1,
 			DMALog : 1,
 			WaveLog : 1,

@@ -6,6 +6,7 @@
 #include "GS/GS.h"
 #include "GS/GSPerfMon.h"
 #include "GS/GSLocalMemory.h"
+#include "GS/GSLateReads.h"
 #include "GS/GSVertexKick.h"
 #include "GS/GSVertexKickKernel.h"
 #include "GS/GSBackQueue.h"
@@ -44,11 +45,7 @@ public:
 	/// parser object of the two-object split passes the back object's channel so
 	/// its records land in the consumed ring. Default (nullptr) uses this
 	/// object's own channel storage.
-	/// `is_front_parser` suppresses the asynchronous-readback shadow allocation: the front
-	/// object of the pipelined split reaches the back's shadow through m_mem_target, so its
-	/// own copy would be written once and never read. It cannot be inferred here — the
-	/// derived constructor only repoints m_mem_target after this one returns.
-	GSState(GSBackQueue::Channel* shared_chan = nullptr, bool is_front_parser = false);
+	GSState(GSBackQueue::Channel* shared_chan = nullptr);
 	virtual ~GSState();
 
 	// Channel/back-thread visibility for the front-object lifecycle
@@ -60,6 +57,8 @@ public:
 	// touch renderer/device state from the MTGS thread must drain queued records
 	// first — the back thread may otherwise be mid-draw on the same GSDevice.
 	void DrainBackQueue();
+	/// Whether DrainBackQueue() would return at once. For the same thread.
+	bool IsBackQueueDrained() const;
 
 	/// Stops the back thread after draining it. Called by GS.cpp when the split cannot engage
 	/// after all; with no front object the renderer then parses and draws single-threaded.
@@ -76,6 +75,16 @@ private:
 	GIFPackedRegHandler m_fpGIFPackedRegHandlerXYZ[8][4] = {};
 
 	void CheckFlushes();
+	// Whether the register handler asks CheckFlushes, before the vertex is kicked. Where it can be that the primitive is not
+	// drawn, the kick asks, which knows its position: for a point, and for a line whose coverage is lost. Draw buffering
+	// reorders draws, and never looked past such a primitive.
+	template <u32 prim> bool AsksBeforeKick() const;
+	template <u32 prim> bool LineCoverageLost() const;
+	bool SkipsLineWithoutCoverage(u32 skip);
+	bool LineSmoothsTriangles();
+	bool PointLeavesDrawOpen(u32 skip);
+	bool UndrawnLeavesDrawOpen();
+	bool PendingDrawReadsItsTarget() const;
 
 	void GIFPackedRegHandlerNull(const GIFPackedReg* RESTRICT r);
 	void GIFPackedRegHandlerRGBA(const GIFPackedReg* RESTRICT r);
@@ -163,31 +172,6 @@ private:
 		bool Update(int tw, int th, int bpp, int& len);
 
 	} m_tr;
-
-	// GSHardwareDownloadMode::Asynchronous shadow of local memory.
-	//
-	// Completed GPU downloads are swizzled in here instead of directly becoming the EE
-	// thread's view of live GS memory. That stops a frame-old download from racing with
-	// the next frame's writes and exposing a half-old/half-new result. Every access is
-	// CPU-only and under m_async_readback_mutex — it must NEVER become a GPU wait.
-	//
-	// Deviation from the upstream port: allocated on demand (a second GSLocalMemory is a
-	// 4MB wrapped mapping, and the two-object split would otherwise pay for two of them
-	// even though this mode is opt-in). Never freed once allocated, because the EE thread
-	// may be inside a shadow read while the GS thread turns the mode off.
-	std::unique_ptr<GSLocalMemory> m_async_readback_mem;
-	std::mutex m_async_readback_mutex;
-	std::atomic<bool> m_async_readback_ready{false};
-	std::array<u64, GS_MAX_PAGES> m_async_readback_page_generations = {};
-	u64 m_async_readback_generation = 0;
-	std::array<u64, GS_MAX_PAGES> m_async_readback_page_vsync = {};
-	std::atomic<u64> m_async_readback_vsync{0};
-
-	/// Bumps the generation of every page in `rect`. Caller must hold m_async_readback_mutex.
-	void MarkAsyncReadbackPagesWritten(const GSOffset& offset, const GSVector4i& rect);
-
-	/// Allocates + seeds the shadow if this object doesn't have one yet. GS thread only.
-	bool EnsureAsyncReadbackMemory();
 
 protected:
 	// One qword of a tag through the per-descriptor handler table, which is the
@@ -592,6 +576,9 @@ protected:
 	bool IsCoverageAlphaFixedOne();
 	bool AA1LineCoverageFromPixelRuns();
 	bool AA1LineCoverageFromPixelRunsLive(bool tme, bool tcc);
+	/// Whether an antialiased line with these registers does not carry its coverage, because its texture brings an alpha.
+	/// The texture function replaces the vertex's alpha with it, or mixes the two.
+	bool AA1LineCoverageLost(bool tme, bool tcc) const { return tme && tcc && LineCoverageIsVertexAlpha(); }
 	virtual bool IsCoverageAlphaSupported();
 	// Whether the engine builds the console's own S, T and Q planes for the current draw
 	// (GSVertexQDivide.h GSUseConsolePlane). Then the texel rounding in DrawRecordTail
@@ -734,6 +721,9 @@ public:
 
 	u32 m_target_offset = 0;
 	u8 m_scanmask_used = 0;
+	// A primitive that is not drawn left the pending draw open although the registers differed from the draw's
+	// (UndrawnLeavesDrawOpen).
+	bool m_draw_open_past_undrawn = false;
 	u32 m_dirty_gs_regs = 0;
 	int m_backed_up_ctx = 0;
 	std::vector<GSUploadQueue> m_draw_transfers;
@@ -757,6 +747,20 @@ public:
 
 	GSPerfMon m_perfmon_frame; // The counters at the last vsync.
 	GSPerfMon m_perfmon_draw;  // The counters after the last draw, kept up while SaveDrawStats is on.
+
+	// Lines that smooth triangles (LineSmoothsTriangles). Written when such a line comes and never for a triangle.
+	struct EdgeLines
+	{
+		// s_n and the indices of the pending draw at the last line that was left out.
+		u64 draw = ~0ull;
+		u32 indices = 0;
+
+		// The vertices of the last triangles before a line that had no edge of them, three a triangle. Not an array: that
+		// would put the members after it, which every kick reads, out of the reach of one load.
+		u64 missed_draw = ~0ull;
+		std::vector<GSVertex> missed;
+	};
+	EdgeLines m_edge_lines;
 
 	static constexpr u32 STATE_VERSION = 9;
 
@@ -871,12 +875,12 @@ public:
 	void SetDrawBuffDirty();
 	bool CanBufferNewDraw();
 	void Flush(GSFlushReason reason);
-	void FlushDraw(GSFlushReason reason);
+	void FlushDraw(GSFlushReason reason, u32 unused_prim);
 	u32 CalcMask(int exp, int max_exp);
 	/// Tells the field's show where the draw in the vertex buffer goes (GSNoteDraw).
 	void NotePendingDraw();
 	bool HasPendingDraw() const { return m_index->tail > 0; }
-	void FlushPrim();
+	void FlushPrim(u32 unused_prim);
 	bool TestDrawChanged();
 	__fi void FlushWrite()
 	{
@@ -902,10 +906,18 @@ public:
 	virtual void InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r) {}
 	/// False if a required upload failed and local memory cannot be consumed.
 	virtual bool InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r, bool clut = false) { return true; }
+	/// Around the InvalidateLocalMem() of a late read. False: the renderer has too many under way.
+	virtual bool BeginLateRead(bool wait) { return true; }
+	virtual void EndLateRead(GSLateReads::Read&& read) { GSLateReads::Publish(std::move(read)); }
 
 	/// True when this renderer's draws clear SCANMSK in the parse environment (the GSC_IRem hook).
 	/// The split front asks the back, and repeats the clear on its own environment.
 	virtual bool DrawClearsScanMask() const { return false; }
+
+	/// The GS writes the coverage of an antialiased line's pixels as their alpha. True when this renderer hands the
+	/// coverage to the pixel program as the vertex's alpha: the hardware renderer, unless the vertex shader expands the
+	/// lines (HWAA1). The split front asks the back.
+	virtual bool LineCoverageIsVertexAlpha() const { return false; }
 
 	/// True when a local-to-local move can be taken by a GameDB move hook, which leaves TRXDIR at
 	/// 2 where the ordinary move sets it to 3.
@@ -1030,38 +1042,18 @@ public:
 		PushRecordInPlace<T>(type, [&rec](T& dst) { std::memcpy(&dst, &rec, sizeof(T)); });
 	}
 
-	GSVector4i GetTEX0Rect(GSDrawingContext prev_ctx);
+	static GSVector4i GetTEX0Rect(const GSDrawingContext& prev_ctx);
 	void CheckWriteOverlap(bool req_write, bool req_read);
 	void Write(const u8* mem, int len);
 	void Read(u8* mem, int len);
-	void InitReadFIFO(u8* mem, int len, bool force_synchronous = false);
-	bool IsAsyncReadbackRegionStale(GIFRegBITBLTBUF BITBLTBUF, GIFRegTRXPOS TRXPOS, GIFRegTRXREG TRXREG, u64 max_age);
-	void NoteAsyncReadbackVsync() { m_mem_target->m_async_readback_vsync.fetch_add(1, std::memory_order_relaxed); }
+	void InitReadFIFO(u8* mem, int len);
 
 	void WriteCSR(u32 csr) { m_regs->CSR.U32[1] = csr; }
 	void ReadFIFO(u8* mem, int size);
 	void ReadLocalMemoryUnsync(u8* mem, int qwc, GIFRegBITBLTBUF BITBLTBUF, GIFRegTRXPOS TRXPOS, GIFRegTRXREG TRXREG);
 
-	// Asynchronous-readback shadow. Every accessor routes through m_mem_target so the front
-	// parser object and the back renderer object always agree on the one authoritative shadow.
-	GSLocalMemory& GetAsyncReadbackMemory() { return *m_mem_target->m_async_readback_mem; }
-	std::mutex& GetAsyncReadbackMutex() { return m_mem_target->m_async_readback_mutex; }
-	bool IsAsyncReadbackReady() const
-	{
-		return m_mem_target->m_async_readback_ready.load(std::memory_order_acquire);
-	}
-	/// Snapshot of the per-page write generations, taken when a GPU download is queued.
-	std::array<u64, GS_MAX_PAGES> CaptureAsyncReadbackPageGenerations();
-	/// False when any page covered by (TEX0, rect) was written after `generations` was taken,
-	/// i.e. a CPU upload or local->local move superseded the in-flight download.
-	bool AreAsyncReadbackPagesCurrent(const std::array<u64, GS_MAX_PAGES>& generations,
-		const GIFRegTEX0& TEX0, const GSVector4i& rect);
-	/// Marks (TEX0, rect) written. Caller must already hold GetAsyncReadbackMutex().
-	void MarkAsyncReadbackPagesWrittenLocked(const GIFRegTEX0& TEX0, const GSVector4i& rect);
-	/// Re-seeds the whole shadow from live local memory (boot, savestate load, mode enable).
-	void SyncAsyncReadbackMemory();
-	void RefreshAsyncReadbackPages(const GSOffset& offset, const GSVector4i& rect);
-	virtual void SetForceSynchronousLocalReadback(bool force) {}
+	/// A read of the game's for GSLateReads. If the EE thread waits for it, its copy is there on return.
+	void LateRead(u32 number, u32 number_here, u32 field, bool wait);
 
 	template<int index> void Transfer(const u8* mem, u32 size);
 	int Freeze(freezeData* fd, bool sizeonly);
@@ -1169,6 +1161,8 @@ public:
 
 	// The back object's grid: this object culls the primitives the back will draw.
 	GSVertexKernels::CullGrid EngineCullGrid() const override { return m_back->m_cull_grid; }
+
+	bool LineCoverageIsVertexAlpha() const override { return m_back->LineCoverageIsVertexAlpha(); }
 
 	// Once per frame, after the (drained) vsync executed on the back object:
 	// re-mirror present-side state the back mutated (Merge's scanmask

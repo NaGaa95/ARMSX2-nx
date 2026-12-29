@@ -112,7 +112,7 @@ namespace VMManager
 		EMULATION_ONLY_RELEASE_OSD;
 
 	/// The stack size to use for threads running recompilers
-	static constexpr std::size_t EMU_THREAD_STACK_SIZE = 2 * 1024 * 1024; // µVU likes recursion
+	static constexpr std::size_t EMU_THREAD_STACK_SIZE = 2 * 1024 * 1024; // the x86 µVU compiles recursively
 
 	/// Makes sure that AVX2 is available if we were compiled with it.
 	bool PerformEarlyHardwareChecks(const char** error);
@@ -287,7 +287,7 @@ namespace VMManager
 	LimiterModeType GetLimiterMode();
 
 	/// Updates the host vsync state, as well as timer frequencies. Call when the speed limiter is adjusted.
-	void SetLimiterMode(LimiterModeType type);
+	void SetLimiterMode(LimiterModeType type, bool fast_forward_requested = true);
 
 	/// Returns the target speed, based on the limiter mode.
 	float GetTargetSpeed();
@@ -536,6 +536,7 @@ namespace VMManager
 		/// The recompiler tests run with no VM, so GetState() reads Shutdown and the EE event
 		/// test returns at its first check; a test of the event test itself sets Running.
 		void SetStateForTests(VMState state);
+		void SetDiscSerialForTests(std::string serial);
 		void SetLimiterForTests(LimiterModeType mode, float speed, bool enable_fast_forward_graphics = false);
 		/// Tests only: registers the calling thread as the CPU thread, or, with false, leaves none registered.
 		void SetCPUThreadForTests(bool registered);
@@ -578,6 +579,9 @@ namespace Host
 
 	/// Called after a save state is successfully loaded. If the save state was invalid, was_successful will be false.
 	void OnSaveStateLoaded(const std::string_view filename, bool was_successful);
+
+	/// Called when a save state is about to be created, before anything of the machine is copied.
+	void OnSaveStateSaving(const std::string_view filename);
 
 	/// Called when a save state is being created/saved. The compression/write to disk is asynchronous, so this callback
 	/// just signifies that the save has started, not necessarily completed.

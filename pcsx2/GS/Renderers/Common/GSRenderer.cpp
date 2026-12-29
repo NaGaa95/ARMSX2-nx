@@ -428,6 +428,16 @@ bool GSRenderer::Merge(int field)
 		{
 			dst[i] += GSVector4(0.0f, interlace_offset, 0.0f, interlace_offset);
 
+			// A scan-masked frame changes field every device row. Halfway between two rows, as at 1.5x and
+			// 2.5x, the sampler would take bands from either field, so read from a whole row.
+			if (m_scanmask_used)
+			{
+				const float height = static_cast<float>(tex[i]->GetHeight());
+				const float rows = src_gs_read[i].y * height - dst[i].y;
+				const float snap = (std::round(rows) - rows) / height;
+				src_gs_read[i] += GSVector4(0.0f, snap, 0.0f, snap);
+			}
+
 			// Whole rows, from where this circuit's rect starts: at a fractional scale the offset is
 			// not a whole number of rows, and a rect lower on the screen leaves its hole lower too.
 			// 2 rows at 2x, 1 at 1.5x.
@@ -464,6 +474,9 @@ bool GSRenderer::Merge(int field)
 	}
 
 	const u32 c = (m_regs->BGCOLOR.U32[0] & 0x00FFFFFFu) | (m_regs->PMODE.ALP << 24);
+	// The feedback write goes into the game's own memory, where the draws before it have to come first.
+	if (m_presents_field && !feedback_merge)
+		g_gs_device->RecordPresentAhead(tex);
 	g_gs_device->Merge(tex, src_gs_read, dst, top_band, fs, m_regs->PMODE, m_regs->EXTBUF, c);
 	if (!g_gs_device->GetCurrent())
 		return false;
@@ -490,7 +503,12 @@ bool GSRenderer::Merge(int field)
 		// the framebuffer lines of its parity, which start at the framebuffer rect's top.
 		const int circuit = tex[1] ? 1 : 0;
 		const int fb_top = PCRTCDisplays.PCRTCDisplays[circuit].framebufferRect.y + y_offset[circuit];
-		const int interlace_field = (mode == 4) ? (field ^ field2 ^ (fb_top & 1)) : (field ^ field2);
+		int interlace_field = field ^ field2;
+		if (mode == 4)
+			interlace_field ^= fb_top & 1;
+		else if (m_scanmask_used && !is_bob && !m_regs->SMODE2.FFMD)
+			interlace_field ^= GSScanMaskFieldSwap(PCRTCDisplays.PCRTCDisplays[circuit].displayRect.y - fb_top,
+				dst[circuit].y - static_cast<float>(fb_top) * tex_scale[circuit]);
 		g_gs_device->Interlace(fs, interlace_field, mode, offset, field_pad, tex_scale[circuit], dst[circuit].y);
 		if (PineImage::Pending()) [[unlikely]]
 			PineImage::Interlace(mode, interlace_field);
@@ -1269,6 +1287,8 @@ void GSRenderer::ShowField(const GSFieldShow::Field& show)
 		m_snapshot.empty() && !m_dump && m_dump_frames == 0 &&
 		!GSConfig.ShouldDump(s_n, g_perfmon.GetFrame()) && g_gs_device->GetCurrent() != nullptr;
 
+	m_presents_field = !skip_frame;
+
 	const u64 draws_before = s_n;
 	const u64 transfers_before = s_transfer_n;
 	bool merged_frame;
@@ -1580,7 +1600,6 @@ void GSRenderer::ShowField(const GSFieldShow::Field& show)
 
 void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 {
-	NoteAsyncReadbackVsync();
 	s_vsync_count++;
 	if (PineDraw::Active()) [[unlikely]]
 		PineDraw::Field(s_n, g_perfmon.GetFrame(), s_transfer_n, field);

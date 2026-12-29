@@ -350,7 +350,7 @@ static std::string ResolveCue(const std::string& path, u32& sector_size)
 }
 #endif
 
-bool InputIsoFile::Open(std::string srcfile, Error* error)
+bool InputIsoFile::Open(std::string srcfile, Error* error, bool background)
 {
 	Close();
 	m_filename = std::move(srcfile);
@@ -368,6 +368,8 @@ bool InputIsoFile::Open(std::string srcfile, Error* error)
 #endif
 	const std::string& image = cue_size ? srcfile : m_filename;
 	m_reader = GetFileReader(image);
+	if (background)
+		m_reader->RunInBackground();
 	if (!m_reader->Open(image, error))
 	{
 		m_reader.reset();
@@ -399,7 +401,8 @@ bool InputIsoFile::IdentifyImage(u32 cue_size, Error* error)
 	}
 	if (cue_size ? (m_blocks < 17 || !tryIsoType(cue_size, 0, cue_size == 2048 ? 24 : 0)) : !Detect())
 	{
-		Error::SetStringFmt(error, "Unable to identify the ISO image type for '{}'", Path::GetDisplayFileName(m_filename));
+		Error::SetString(error, fmt::format("Unable to identify the ISO image type for '{}'", Path::GetDisplayFileName(m_filename)),
+			Error::Type::UnrecognizedFormat);
 		Close();
 		return false;
 	}

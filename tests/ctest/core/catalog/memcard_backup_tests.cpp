@@ -22,6 +22,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -666,6 +667,11 @@ TEST(MemcardList, ACardNameWithForbiddenCharactersGetsASafeFolderAndStillListsRi
 	EXPECT_EQ(list[0].card, "a:b.ps2");
 	// A different card whose name sanitises to the same folder does not see it.
 	EXPECT_TRUE(f.store().List("a_b.ps2").empty());
+	EXPECT_EQ(f.store().CardsWithBackups(), (std::vector<std::string>{"a:b.ps2"}));
+	// Both are named once the other card has a backup in that folder too.
+	f.PutCard("a_b.ps2", CardImage('b'));
+	ASSERT_EQ(f.store().SnapshotIfChanged("a_b.ps2", Reason::Session, ""), CardStatus::Snapshotted);
+	EXPECT_EQ(f.store().CardsWithBackups(), (std::vector<std::string>{"a:b.ps2", "a_b.ps2"}));
 }
 
 namespace
@@ -793,6 +799,60 @@ TEST(MemcardPrune, AutomaticSnapshotsPruneAsTheyGo)
 		ASSERT_EQ(f.store().SnapshotIfChanged("a.ps2", Reason::Session, ""), CardStatus::Snapshotted);
 	}
 	EXPECT_EQ(Count(f, "a.ps2"), 3u);
+}
+
+TEST(MemcardPrune, TryingSeveralBackupsInOneAfternoonKeepsTheCardThePlayerHad)
+{
+	// Backed up when a game last started, or changed since and only copied by the first restore.
+	for (const bool backed_up : {true, false})
+	{
+		Fixture f;
+		for (int day = 5; day <= 9; day++)
+			f.PutSnapshot("a.ps2", LocalMs(2026, 3, day, 12), true, CardImage(static_cast<char>('a' + day)));
+		s64 now = LocalMs(2026, 3, 10, 12);
+		f.store().SetClock([&now]() { return now += 60'000; });
+		const std::string current = CardImage('z');
+		f.PutCard("a.ps2", current);
+		if (backed_up)
+			ASSERT_EQ(f.store().SnapshotIfChanged("a.ps2", Reason::Session, ""), CardStatus::Snapshotted);
+
+		for (int day = 9; day >= 5; day--)
+		{
+			for (const Snapshot& snap : f.store().List("a.ps2"))
+			{
+				if (snap.taken_at_ms == LocalMs(2026, 3, day, 12))
+					ASSERT_TRUE(f.store().Restore(snap).ok);
+			}
+			ASSERT_EQ(f.store().SnapshotIfChanged("a.ps2", Reason::Session, ""), CardStatus::Snapshotted);
+
+			const auto list = f.store().List("a.ps2");
+			EXPECT_TRUE(std::any_of(list.begin(), list.end(), [&](const Snapshot& snap) {
+				return snap.hash == SHA256Digest::HashHex(current.data(), current.size());
+			})) << "lost after restoring the backup of day " << day;
+		}
+	}
+}
+
+// The newer copy of a card must not be dropped for the sake of an older one that does not survive either.
+TEST(MemcardPrune, ADayKeepsItsNewestSnapshotAlsoWhenItRepeatsAnOlderOne)
+{
+	Fixture f;
+	const auto put = [&](int day, int hour, char contents) {
+		f.PutSnapshot("a.ps2", LocalMs(2026, 3, day, hour), true, CardImage(contents));
+	};
+	for (int day = 1; day <= 6; day++)
+		put(day, 12, static_cast<char>('a' + day - 1));
+	put(7, 8, 'g');
+	put(7, 12, 'a'); // the card of day 1, restored
+	put(8, 10, 'b'); // two more restores,
+	put(8, 11, 'c');
+	put(8, 12, 'z'); // and a changed card
+
+	f.store().Prune("a.ps2");
+
+	const std::string hash = SHA256Digest::HashHex(CardImage('a').data(), CardImage('a').size());
+	const auto list = f.store().List("a.ps2");
+	EXPECT_TRUE(std::any_of(list.begin(), list.end(), [&](const Snapshot& snap) { return snap.hash == hash; }));
 }
 
 TEST(MemcardPrune, ABrokenCardNeverReplacesTheLastGoodSnapshot)
@@ -1551,12 +1611,11 @@ TEST(MemcardSettings, AutoBackupIsOnByDefaultAndFollowsTheMemoryCardsSection)
 
 TEST(MemcardSettings, AutoBackupIsOffWhereTheFrontEndHasNoBackupScreen)
 {
-	//                                   android libretro iOS
-	EXPECT_TRUE(AutoBackupDefaultFor(false, false, false));
-	EXPECT_FALSE(AutoBackupDefaultFor(true, false, false)); // the app's own snapshots run there
-	EXPECT_FALSE(AutoBackupDefaultFor(false, true, false));
-	EXPECT_FALSE(AutoBackupDefaultFor(false, false, true));
-	EXPECT_FALSE(AutoBackupDefaultFor(true, true, true));
+	//                                   android libretro
+	EXPECT_TRUE(AutoBackupDefaultFor(false, false));
+	EXPECT_FALSE(AutoBackupDefaultFor(true, false)); // the app's own snapshots run there
+	EXPECT_FALSE(AutoBackupDefaultFor(false, true));
+	EXPECT_FALSE(AutoBackupDefaultFor(true, true));
 
 	// And a fresh configuration starts with this build's value.
 	Pcsx2Config fresh;

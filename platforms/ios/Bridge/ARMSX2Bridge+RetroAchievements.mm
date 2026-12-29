@@ -358,6 +358,7 @@ static NSURL* ARMSX2RALibraryCacheURL(NSString* name)
 
 static NSString* ARMSX2RADiscHash(NSString* path)
 {
+    path = ARMSX2DiscsAtPath(path).firstObject ?: path;
     NSDictionary* attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
     if (!attributes)
         return nil;
@@ -370,8 +371,8 @@ static NSString* ARMSX2RADiscHash(NSString* path)
 
     std::string hash;
     {
-        // Hashing repoints the global CDVD: hold the boot gate, as ARMSX2PopulateGameListEntryForISO does.
-        const std::lock_guard<std::mutex> bootLock(s_vmMutex);
+        // Hashing repoints the global CDVD: hold the disc read lock, as ARMSX2PopulateGameListEntryForISO does.
+        const std::lock_guard<std::mutex> readLock(s_discReadMutex);
         if (s_vmThreadActive.load(std::memory_order_acquire) || s_requestVMBoot.load(std::memory_order_acquire))
             return nil;
         hash = Achievements::GetGameHashForImage(path.UTF8String);
@@ -444,6 +445,15 @@ static NSDictionary<NSNumber*, NSArray<NSNumber*>*>* ARMSX2RAUserProgress()
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{ callback(result); });
+    });
+}
+
++ (void)fetchRetroAchievementsSetsForImage:(NSString*)path completion:(void (^)(NSString* _Nonnull))completion {
+    void (^callback)(NSString* _Nonnull) = [completion copy];
+    dispatch_async(ARMSX2RALibraryQueue(), ^{
+        NSString* hash = ARMSX2RADiscHash(path);
+        NSString* json = hash ? ARMSX2NSStringFromStdString(Achievements::GetGameSetsJSONForHash(hash.UTF8String)) : @"";
+        dispatch_async(dispatch_get_main_queue(), ^{ callback(json); });
     });
 }
 
@@ -601,6 +611,19 @@ static NSDictionary<NSNumber*, NSArray<NSNumber*>*>* ARMSX2RAUserProgress()
             else
                 return;
             ARMSX2SaveBaseSettingBool("Achievements", name.c_str(), enable);
+        });
+    });
+}
+
++ (void)setRetroAchievementsOverlayPosition:(int)position {
+    const int value = std::clamp(position, 0, static_cast<int>(AchievementOverlayPosition::MaxCount) - 1);
+    dispatch_async(ARMSX2RetroAchievementsQueue(), ^{
+        ARMSX2UpdateAchievementsSettings(^{
+            EmuConfig.Achievements.OverlayPosition = static_cast<AchievementOverlayPosition>(value);
+            if (!ARMSX2HasBaseSettings())
+                return;
+            Host::SetBaseIntSettingValue("Achievements", "OverlayPosition", value);
+            Host::CommitBaseSettingChanges();
         });
     });
 }

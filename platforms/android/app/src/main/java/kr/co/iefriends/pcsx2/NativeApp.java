@@ -381,6 +381,15 @@ public class NativeApp {
 	/** The core's VMBootResult for the last runVMThread that could not boot, BOOT_RESULT_SUCCESS when it did. */
 	public static native int getLastBootResult();
 
+	/** File failure within a failed boot. The native reader supplies the reason before translation. */
+	public static native int getLastBootFileError();
+	public static final int FILE_UNAVAILABLE = 1;
+	public static final int FILE_DENIED = 2;
+	public static final int FILE_EMPTY = 3;
+	public static final int FILE_SIZE_UNKNOWN = 4;
+	public static final int FILE_UNRECOGNIZED = 5;
+	public static final int FILE_READ_FAILED = 6;
+
 	// VMBootResult values (pcsx2/VMManager.h); native-lib.cpp asserts they match.
 	public static final int BOOT_RESULT_SUCCESS = 0;
 	public static final int BOOT_RESULT_FAILURE = 1;
@@ -863,14 +872,8 @@ public class NativeApp {
 			if (mode == com.armsx2.input.PadRouter.RumbleMode.OFF) return false;
 			boolean forceDevice = mode == com.armsx2.input.PadRouter.RumbleMode.DEVICE;
 
-			// Single combined motor can't reproduce both PS2 actuators, so blend
-			// them the way AetherSX2/NetherSX2 do (org.libsdl.app
-			// SDLControllerManager): 0.6*large + 0.4*small. The PS2 small motor is
-			// BINARY (full-scale 0xff whenever it pulses), so the old Math.max()
-			// slammed the lone motor to FULL on every small-motor buzz — it felt
-			// like the large motor was firing for small-motor events. The weighted
-			// mix keeps a small-only pulse light and distinct from a large pulse.
-			float combined = Math.min(1f, low * 0.6f + high * 0.4f);
+			// For a single motor, which can't reproduce both PS2 actuators. Vibration Strength is in it.
+			float combined = com.armsx2.input.RumbleBlend.level(low, high, sHapticScale);
 			boolean drove = false;
 
 			if (!forceDevice) {
@@ -895,7 +898,7 @@ public class NativeApp {
 			// object and buzzing it is exactly right.
 			if (!drove && allowSystemFallback
 				&& (forceDevice || sRumbleFallbackExternal || !isExternalPad(dev))) {
-				return rumbleOne(systemVibrator(), combined, ms);
+				return rumbleAt(systemVibrator(), combined, ms);
 			}
 		} catch (Throwable ignored) {
 		}
@@ -937,7 +940,7 @@ public class NativeApp {
 		return motors;
 	}
 
-	/** Drive [motors]: two get a motor each, one gets the blend. */
+	/** Drive [motors]: two get a motor each, one gets [combined], which has the Vibration Strength in it already. */
 	private static boolean driveMotors(java.util.List<Vibrator> motors, float low, float high,
 	                                   float combined, int ms) {
 		if (motors.isEmpty()) return false;
@@ -946,11 +949,11 @@ public class NativeApp {
 			drove |= rumbleOne(motors.get(1), high, ms);
 			return drove;
 		}
-		return rumbleOne(motors.get(0), combined, ms);
+		return rumbleAt(motors.get(0), combined, ms);
 	}
 
 	/** User-set haptic strength multiplier (0..2, default 1.0 = as authored). Scales EVERY
-	 *  vibration — controller rumble AND touch ticks both funnel through rumbleOne — so one
+	 *  vibration — controller rumble (RumbleBlend for a single motor) AND touch ticks — so one
 	 *  "Vibration Strength" slider tames or boosts all of it. Set from Kotlin
 	 *  (ControllerMappings.setHapticIntensity) live and at app start. */
 	public static volatile float sHapticScale = 1.0f;
@@ -992,8 +995,12 @@ public class NativeApp {
 
 	/** @return true if [v] is a real, usable vibrator that was driven (or cancelled). */
 	private static boolean rumbleOne(Vibrator v, float intensity, int ms) {
+		return rumbleAt(v, intensity * sHapticScale, ms);
+	}
+
+	/** [rumbleOne] for an intensity that has the Vibration Strength in it already. */
+	private static boolean rumbleAt(Vibrator v, float intensity, int ms) {
 		if (v == null || !v.hasVibrator()) return false;
-		intensity *= sHapticScale;
 		if (intensity <= 0f) {
 			try { v.cancel(); } catch (Throwable ignored) {}
 			return true;
@@ -1113,7 +1120,7 @@ public class NativeApp {
 
 	public static native void setAspectRatio(int type);
 	public static native void setFmvAspectRatio(int type);
-	public static native void speedhackLimitermode(int mode, int turboMultiplier);
+	public static native void speedhackLimitermode(int mode, int turboMultiplier, boolean fastForwardRequested);
 	/** Custom speed / FPS cap as a percent of native (100 = full speed).
 	 *  Applies live to the running VM's frame pacer. */
 	public static native void setNominalSpeed(int percent);
@@ -1421,9 +1428,13 @@ public class NativeApp {
 				if (filePfd != null) {
 					return filePfd.detachFd();  // Take ownership of the fd.
 				}
+			} catch (SecurityException denied) {
+				return -android.system.OsConstants.EACCES;
+			} catch (java.io.FileNotFoundException unavailable) {
+				return -android.system.OsConstants.ENOENT;
 			} catch (Exception ignored) {}
 		}
-		return -1;
+		return -android.system.OsConstants.EIO;
 	}
 
 	// Fallback directory creation for native FileSystem::CreateDirectoryPath.

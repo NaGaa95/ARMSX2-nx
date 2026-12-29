@@ -10,6 +10,7 @@
 #include "SIO/Memcard/MemoryCardFolder.h"
 
 #include "Config.h"
+#include "ImGui/ImGuiManager.h"
 
 #include "common/FileSystem.h"
 #include "common/HostVFS.h"
@@ -18,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -147,6 +149,31 @@ namespace
 	}
 
 	std::string PageString(const u8* page) { return std::string(reinterpret_cast<const char*>(page), FolderMemoryCard::PageSize); }
+
+#ifndef _WIN32
+	// While one of these lives, no file can be written: a write to it fails as it does on a full disk.
+	class NoFileCanGrow
+	{
+	public:
+		NoFileCanGrow()
+		{
+			m_handler = std::signal(SIGXFSZ, SIG_IGN);
+			EXPECT_EQ(getrlimit(RLIMIT_FSIZE, &m_limit), 0);
+			rlimit none = m_limit;
+			none.rlim_cur = 0;
+			EXPECT_EQ(setrlimit(RLIMIT_FSIZE, &none), 0);
+		}
+		~NoFileCanGrow()
+		{
+			EXPECT_EQ(setrlimit(RLIMIT_FSIZE, &m_limit), 0);
+			std::signal(SIGXFSZ, m_handler);
+		}
+
+	private:
+		rlimit m_limit;
+		void (*m_handler)(int);
+	};
+#endif
 
 	constexpr const char* SAVE_DIR = "BESLES-00001";
 	constexpr u32 FILE_SIZE = FolderMemoryCard::ClusterSize; // one cluster
@@ -541,6 +568,78 @@ TEST_F(SixFileFolderCardTest, PauseFlushDuringABlockRewriteKeepsTheFiles)
 	ExpectEveryFileOnTheHost();
 }
 
+// Save files the host has under names the card would not give them, as an import writes them: GTA III's end in dots.
+class HostNamedFilesTest : public FolderCardTest
+{
+protected:
+	static constexpr const char* NAME = "1 'S.A.M.'...";
+	static constexpr const char* HOST_NAME = "1 'S.A.M.'___";
+
+	// Mounts the card anew and reads each file in the save directory as the console does.
+	std::vector<std::pair<std::string, std::string>> FilesOnTheCard()
+	{
+		m_card.Close();
+		m_card.OpenAt(m_card_dir);
+		std::vector<std::pair<std::string, std::string>> files;
+		const MemoryCardFileEntry dir = m_card.ReadEntry(1, 0);
+		u32 cluster = dir.entry.data.cluster;
+		for (u32 i = 0; i < dir.entry.data.length; i++)
+		{
+			if (i != 0 && i % 2 == 0)
+				cluster = m_card.NextCluster(cluster);
+			const MemoryCardFileEntry entry = m_card.ReadEntry(cluster, i % 2);
+			if (!entry.IsFile())
+				continue;
+			std::string content;
+			for (u32 at = entry.entry.data.cluster; content.size() < entry.entry.data.length; at = m_card.NextCluster(at))
+			{
+				u8 page[FolderMemoryCard::PageSize];
+				for (u32 half : {0u, 1u})
+				{
+					m_card.ReadPage(m_card.DataPage(at, half), page);
+					content += PageString(page);
+				}
+			}
+			content.resize(entry.entry.data.length);
+			files.emplace_back(reinterpret_cast<const char*>(entry.entry.data.name), std::move(content));
+		}
+		std::sort(files.begin(), files.end());
+		return files;
+	}
+
+	const std::string m_imported = std::string(3000, '\x22');
+	const std::pair<std::string, std::string> m_other{"a.bin", std::string(FILE_SIZE, '\x11')};
+};
+
+TEST_F(HostNamedFilesTest, AreReadUnderTheirOwnNames)
+{
+	WriteHostFile(SaveDir() / NAME, m_imported);
+	const decltype(FilesOnTheCard()) expected{{NAME, m_imported}, m_other};
+	EXPECT_EQ(FilesOnTheCard(), expected);
+	EXPECT_EQ(FilesOnTheCard(), expected) << "the second time";
+	EXPECT_EQ(ReadHostFile(SaveDir() / HOST_NAME), m_imported);
+	EXPECT_FALSE(fs::exists(SaveDir() / NAME));
+}
+
+// The empty file an older version made when it opened such a card does not hide the save.
+TEST_F(HostNamedFilesTest, TakeThePlaceOfAnEmptyFile)
+{
+	WriteHostFile(SaveDir() / NAME, m_imported);
+	WriteHostFile(SaveDir() / HOST_NAME, "");
+	const decltype(FilesOnTheCard()) expected{{NAME, m_imported}, m_other};
+	EXPECT_EQ(FilesOnTheCard(), expected);
+}
+
+// What a game has saved there since is newer. The imported file stays on the host.
+TEST_F(HostNamedFilesTest, DoNotReplaceWhatAGameSaved)
+{
+	WriteHostFile(SaveDir() / HOST_NAME, std::string(2000, '\x33'));
+	WriteHostFile(SaveDir() / NAME, m_imported);
+	const decltype(FilesOnTheCard()) expected{{HOST_NAME, std::string(2000, '\x33')}, m_other};
+	EXPECT_EQ(FilesOnTheCard(), expected);
+	EXPECT_EQ(ReadHostFile(SaveDir() / NAME), m_imported);
+}
+
 // A save file the host lets us read but not write.
 class ReadOnlyFolderCardTest : public FolderCardTest
 {
@@ -613,6 +712,27 @@ TEST_F(FolderCardTest, FailedOpenIsReportedOnceAndRetriedAfterTheNextFlush)
 	m_card.ReadPage(m_card.DataPage(kFileCluster, 1), page);
 	EXPECT_EQ(PageString(page), std::string(sizeof(page), '\x11'));
 }
+
+#ifndef _WIN32
+// A write the disk refuses stays in the card's memory and goes out with a later flush.
+TEST_F(FolderCardTest, AWriteTheDiskRefusesIsKeptAndWrittenLater)
+{
+	const u32 page = m_card.DataPage(kFileCluster, 0);
+	m_card.FillPage(page, 0x77);
+	{
+		const NoFileCanGrow full;
+		m_card.RegularFlush();
+	}
+	EXPECT_EQ(m_card.ReportedFailures(), 1u);
+	u8 read[FolderMemoryCard::PageSize];
+	m_card.ReadPage(page, read);
+	EXPECT_EQ(PageString(read), std::string(sizeof(read), '\x77'));
+
+	m_card.FillPage(m_card.DataPage(kFileCluster, 1), 0x78);
+	m_card.RegularFlush();
+	EXPECT_EQ(ReadHostFile(SaveDir() / "a.bin"), std::string(FolderMemoryCard::PageSize, '\x77') + std::string(FolderMemoryCard::PageSize, '\x78'));
+}
+#endif
 
 class FileCardConversion : public testing::Test
 {
@@ -711,6 +831,29 @@ TEST_F(FileCardConversion, GeneratesParityAndPreservesBothPages)
 	EXPECT_FALSE(fs::exists(dir.Path() / "card.binx"));
 }
 
+#ifndef _WIN32
+TEST_F(FileCardConversion, AWriteTheDiskRefusesIsShownToThePlayer)
+{
+	static std::string s_shown;
+	s_shown.clear();
+	WriteHostFile(card, std::string(1024, '\xff'));
+	FileMcd_EmuOpen();
+	ASSERT_TRUE(FileMcd_IsPresent(0, 0));
+
+	ImGuiManager::SetOSDMessageHook([](std::string_view, std::string_view text, float) { s_shown.append(text).append("\n"); });
+	const std::string page(512, 'S');
+	s32 saved;
+	{
+		const NoFileCanGrow full;
+		saved = FileMcd_Save(0, 0, reinterpret_cast<const u8*>(page.data()), 0, 512);
+	}
+	ImGuiManager::SetOSDMessageHook(nullptr);
+
+	EXPECT_EQ(saved, 0);
+	EXPECT_NE(s_shown.find("could not be written"), std::string::npos) << s_shown;
+}
+#endif
+
 TEST_F(FileCardConversion, SavesOfAKilledSessionComeBack)
 {
 	const std::string before(1024, '\xff');
@@ -732,6 +875,44 @@ TEST_F(FileCardConversion, SavesOfAKilledSessionComeBack)
 	ASSERT_EQ(kept.size(), 1u);
 	EXPECT_TRUE(MemcardBackup::Store(dir.Path().string(), backups.string()).Restore(kept[0]).ok);
 	EXPECT_EQ(ReadHostFile(card), before);
+}
+
+// Soul Calibur II's Conquest card has a header of its own, and the game can leave the raw card without one.
+TEST_F(FileCardConversion, ADamagedRawCardDoesNotReplaceAConquestCard)
+{
+	std::string conquest = "Memory Card for SoulCalibur";
+	conquest.resize(1024, '\xff');
+	WriteHostFile(card, conquest);
+	EXPECT_TRUE(FileMcd_IsMemoryCardFormatted(card.string()));
+	SaveThenKill('S');
+
+	FileMcd_EmuOpen();
+	ASSERT_TRUE(FileMcd_IsPresent(0, 0));
+	FileMcd_EmuClose();
+	EXPECT_EQ(ReadHostFile(card), conquest);
+}
+
+TEST_F(FileCardConversion, SavesOfAKilledSessionComeBackOnAConquestCard)
+{
+	std::string conquest = "Memory Card for SoulCalibur";
+	conquest.resize(1024, '\xff');
+	WriteHostFile(card, conquest);
+	FileMcd_EmuOpen();
+	ASSERT_TRUE(FileMcd_IsPresent(0, 0));
+	const std::string page(512, 'S');
+	ASSERT_TRUE(FileMcd_Save(0, 0, reinterpret_cast<const u8*>(page.data()), 528, 512));
+	const std::string left = ReadHostFile(raw);
+	FileMcd_EmuClose();
+	const std::string saved = ReadHostFile(card);
+	ASSERT_NE(saved, conquest);
+	WriteHostFile(card, conquest);
+	WriteHostFile(raw, left);
+	SetAgeInHours(card, 1);
+
+	FileMcd_EmuOpen();
+	ASSERT_TRUE(FileMcd_IsPresent(0, 0));
+	FileMcd_EmuClose();
+	EXPECT_EQ(ReadHostFile(card), saved);
 }
 
 TEST_F(FileCardConversion, SessionsKilledOneAfterTheOtherLoseNothing)

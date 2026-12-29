@@ -443,31 +443,10 @@ static bool OpenGSRenderer(GSRendererType renderer, u8* basemem)
 	// run (an OpenGL HW device, Unsynchronized downloads).
 	if (GSConfig.BackThreadResolved && g_gs_renderer->IsBackThreadRunning())
 	{
-		// Which thread performs the readback is the wrong question here; what it reads is the
-		// right one. Unsynchronized takes GS local memory directly, with no lock and no drain,
-		// so a queued back thread leaves it arbitrarily far behind what the EE expects.
-		// Asynchronous instead takes the CPU shadow under m_async_readback_mutex, and that
-		// mutex is the synchronization point: the shadow only moves when the GS thread
-		// publishes a completed GPU download, never when a record is queued or executed. Queue
-		// depth therefore cannot change what the EE sees, and every shadow accessor already
-		// routes through m_mem_target, so a front object reaches the back's authoritative copy.
-		//
-		// The one exception is a shadow that never came up — ReadLocalMemoryUnsync then falls
-		// back to live local memory, which is exactly the Unsynchronized hazard, now against a
-		// concurrently drawing back thread. The renderer is already constructed at this point,
-		// so its shadow state is the thing to ask. (Its constructor allocates the shadow and
-		// marks it ready, so this is a guard, not a road. Of the renderers with one, only Null
-		// gets here with Unsynchronized: GSResolveBackThreadMode turns the split off for the rest.)
-		//
-		// The software renderer has no shadow and needs none: MTGS::InitAndReadFIFO waits for
-		// the GS thread. So the open renderer is asked, as there, and not GSConfig.Renderer,
-		// which still names the hardware renderer after a switch to software in the game.
-		const bool ee_thread_reads_live_memory =
-			GSConfig.HWDownloadMode == GSHardwareDownloadMode::Unsynchronized ||
-			(GSConfig.HWDownloadMode == GSHardwareDownloadMode::Asynchronous &&
-				!g_gs_renderer->IsAsyncReadbackReady());
-
-		if (ee_thread_reads_live_memory && GSIsHardwareRenderer())
+		// Unsynchronized takes GS local memory directly, with no lock and no drain, so a queued back
+		// thread leaves it arbitrarily far behind what the EE expects. Of the renderers, only Null gets
+		// here with it: GSResolveBackThreadMode turns the split off for the rest.
+		if (GSConfig.HWDownloadMode == GSHardwareDownloadMode::Unsynchronized && GSIsHardwareRenderer())
 		{
 			// Without a front object nothing produces records, so the renderer parses and draws on
 			// this thread exactly as with multi-threading off.
@@ -750,40 +729,21 @@ void GSwriteCSR(u32 csr)
 	GSParseTarget()->WriteCSR(csr);
 }
 
-void GSInitAndReadFIFO(u8* mem, u32 size, bool force_synchronous)
+void GSInitAndReadFIFO(u8* mem, u32 size)
 {
 	GL_PERF("Init and read FIFO %u qwc", size);
-	GSParseTarget()->InitReadFIFO(mem, size, force_synchronous);
+	GSParseTarget()->InitReadFIFO(mem, size);
 	GSParseTarget()->ReadFIFO(mem, size);
+}
+
+void GSLateRead(u32 number, u32 number_here, u32 field, bool wait)
+{
+	GSParseTarget()->LateRead(number, number_here, field, wait);
 }
 
 void GSReadLocalMemoryUnsync(u8* mem, u32 qwc, u64 BITBLITBUF, u64 TRXPOS, u64 TRXREG)
 {
 	GSParseTarget()->ReadLocalMemoryUnsync(mem, qwc, GIFRegBITBLTBUF{BITBLITBUF}, GIFRegTRXPOS{TRXPOS}, GIFRegTRXREG{TRXREG});
-}
-
-bool GSShouldReadFIFOSynchronously(u32 qwc, u64 BITBLITBUF, u64 TRXPOS, u64 TRXREG)
-{
-	static constexpr u64 MAX_SHADOW_AGE_VSYNCS = 8;
-
-	static u64 s_blit = 0, s_pos = 0, s_reg = 0;
-	static u32 s_left_qwc = 0;
-	static bool s_synchronous = false;
-
-	if (s_left_qwc == 0 || s_blit != BITBLITBUF || s_pos != TRXPOS || s_reg != TRXREG)
-	{
-		const GIFRegBITBLTBUF blit{BITBLITBUF};
-		const GIFRegTRXREG reg{TRXREG};
-		const u64 bits = static_cast<u64>(reg.RRW) * reg.RRH * GSLocalMemory::m_psm[blit.SPSM].trbpp;
-		s_blit = BITBLITBUF;
-		s_pos = TRXPOS;
-		s_reg = TRXREG;
-		s_left_qwc = static_cast<u32>((bits + 127) / 128);
-		s_synchronous = GSParseTarget()->IsAsyncReadbackRegionStale(blit, GIFRegTRXPOS{TRXPOS}, reg, MAX_SHADOW_AGE_VSYNCS);
-	}
-
-	s_left_qwc -= std::min(s_left_qwc, qwc);
-	return s_synchronous;
 }
 
 #ifdef PCSX2_RECOMPILER_TESTS
@@ -1254,6 +1214,22 @@ void GSPresentCurrentFrame()
 	g_gs_renderer->PresentCurrentFrame();
 }
 
+bool GSIsPresentHeld()
+{
+	return g_gs_device && g_gs_device->IsPresentHeld();
+}
+
+void GSPresentHeld(bool at_once)
+{
+	// The device is the back thread's while that has draws, and its draws look too.
+	if (at_once)
+		g_gs_renderer->DrainBackQueue();
+	else if (!g_gs_renderer->IsBackQueueDrained())
+		return Threading::Sleep(1);
+
+	g_gs_device->PresentHeld(at_once ? GSDevice::FOREVER : 1'000'000);
+}
+
 void GSThrottlePresentation()
 {
 	if (g_gs_device->GetVSyncMode() == GSVSyncMode::FIFO && !GSHeadless::IsEnabled())
@@ -1567,6 +1543,7 @@ void GSUpdateConfig(const Pcsx2Config::GSOptions& new_config)
 	// before draining the back thread and changing the renderer's coordinate system.
 	if (g_gs_renderer && new_config.UpscaleMultiplier != GSConfig.UpscaleMultiplier)
 	{
+		DevCon.WriteLn("GS: Resolution scale %.2fx -> %.2fx", GSConfig.UpscaleMultiplier, new_config.UpscaleMultiplier);
 		GSFinishField();
 		GSParseTarget()->Flush(GSState::GSREOPEN);
 	}

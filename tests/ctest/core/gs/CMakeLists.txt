@@ -99,6 +99,7 @@ add_pcsx2_test(gs_vertex_tests
 	gs_alpha_known_rects_tests.cpp
 	gs_alpha_known_rects_draw_tests.cpp
 	gs_depth_coverage_tests.cpp
+	gs_depth_window_tests.cpp
 	gs_zfloor_tests.cpp
 	gs_draw_alpha_mask_tests.cpp
 	gs_fast_stencil_shadow_tests.cpp
@@ -121,17 +122,21 @@ add_pcsx2_test(gs_vertex_tests
 	gs_run_snapshot_tests.cpp
 	gs_blend_carry_tests.cpp
 	gs_over_one_two_pass_tests.cpp
+	gs_fetch_depth_feedback_tests.cpp
 	gs_autoflush_engine_level_tests.cpp
 	gs_kick_publish_tests.cpp
+	gs_pending_draw_tests.cpp
 	gs_draw_buffer_overlap_tests.cpp
 	gs_ktx_tests.cpp
 	gs_texture_cache_grid_tests.cpp
 	gs_texture_cache_move_tests.cpp
+	gs_late_read_tests.cpp
 	gs_read_stash_tests.cpp
 	gs_depth_format_move_tests.cpp
 	gs_frame_depth_same_address_tests.cpp
 	gs_shared_address_target_tests.cpp
 	gs_stale_target_walk_tests.cpp
+	gs_still_clear_tests.cpp
 	gs_allocation_failure_tests.cpp
 	gs_preload_target_source_tests.cpp
 	gs_target_update_tests.cpp
@@ -169,6 +174,7 @@ add_pcsx2_test(gs_vertex_tests
 	gs_texture_replacement_loader_tests.cpp
 	gs_texture_replacement_worker_tests.cpp
 	gs_texture_replacement_mipmap_tests.cpp
+	gs_texture_replacement_levels_tests.cpp
 	gs_texture_name_pin_tests.cpp
 	gs_block_id_tests.cpp
 )

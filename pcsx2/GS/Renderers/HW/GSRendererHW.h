@@ -223,6 +223,9 @@ private:
 	bool CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_tex);
 	/// Writes held depth words (GSTextureCache::MaterialiseHeldPages) under what the copy road reads and writes.
 	void MaterialiseHeldUnderCopy();
+	/// Right before the CPU makes a draw with this box: it reads the texture, at every level it can sample, and reads and
+	/// writes the frame and the depth buffer (GSLocalMemory::BeforeAccess).
+	void BeforeCPUDraw(const GSVector4i& bbox);
 	bool (*SwPrimRender)(GSRendererHW&, bool invalidate_tc, bool add_ee_transfer);
 	/// The palette block copy of a draw that continues a copy run, and what SwPrimRender() does after it; false,
 	/// with nothing written, where Run() would not have taken it.
@@ -236,6 +239,13 @@ private:
 	void CorrectSpriteCoverageForUpscale(GSTextureCache::Target* rt);
 
 	void DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Target* ds, GSTextureCache::Source* tex, const TextureMinMaxResult& tmm);
+
+	/// The base the draw's depths have to be given relative to (GSTexture::GetDepthBase), once the draw's textures are
+	/// final. Gives a freshly cleared depth buffer its base, and takes away one the draw would go below.
+	u32 ChooseDepthBase(GSTextureCache::Target* ds, const GSTextureCache::Source* src);
+	/// Takes m_draw_depth_base off the depths of the vertices SetupIA() handed to the device.
+	void SubtractDepthBase();
+	u32 m_draw_depth_base = 0;
 
 	void ResetStates();
 
@@ -339,6 +349,7 @@ private:
 		bool rt_new_alpha_via_union = false;
 		u8 exact_drop = 0;
 		bool alpha_written = false; ///< the frame-mask stage's colormask.wa, as the range was given it
+		bool black_palette = false; ///< The palette can supply zero for Cs in the blend.
 		u8 zmsk = 0; ///< ZBUF.ZMSK as the range saw it
 		u32 requested_alpha_fbmask = 0; ///< RequestedAlphaFbMask(), as the range was given it
 		GSAlphaKnownRects::ForDraw exact_drop_known{};
@@ -394,7 +405,9 @@ private:
 	u32 EmulateChannelShuffle(GSTextureCache::Target* src, bool test_only, GSTextureCache::Target* rt = nullptr);
 	/// `rt_alpha` is the target's alpha range as the blend sees it (CalculateAlphaRange).
 	void EmulateBlending(const GSDrawRows::AlphaRange& rt_alpha, DATEOptions& date_options, GSTextureCache::Target* rt,
-		bool can_scale_rt_alpha, bool& new_rt_alpha_scale);
+		bool black_palette, bool can_scale_rt_alpha, bool& new_rt_alpha_scale);
+	/// Whether the source is known black for (Cs - Cd) * As + Cd with As above one.
+	bool IsBlackPaletteSource(const GSTextureCache::Source* tex);
 	/// The draw's alpha range for the derivation: every read of it is recorded (GSDrawRows::AlphaBound).
 	GSDrawRows::AlphaRange DrawAlpha();
 	/// IsOpaque() with the draw's alpha range read through DrawAlpha().
@@ -587,9 +600,6 @@ private:
 	u32 m_split_clear_color = 0;
 
 	bool m_userhacks_tcoffset = false;
-	// Set around the software Move() fallback: its source readback must not be deferred by
-	// GSHardwareDownloadMode::Asynchronous, because the blit consumes local memory right away.
-	bool m_force_synchronous_local_readback = false;
 	float m_userhacks_tcoffset_x = 0.0f;
 	float m_userhacks_tcoffset_y = 0.0f;
 
@@ -856,7 +866,8 @@ public:
 	GSTexture* GetFeedbackOutput(float& scale) override;
 	void InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r) override;
 	bool InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r, bool clut = false) override;
-	void SetForceSynchronousLocalReadback(bool force) override { m_force_synchronous_local_readback = force; }
+	bool BeginLateRead(bool wait) override { return g_texture_cache->BeginLateRead(wait); }
+	void EndLateRead(GSLateReads::Read&& read) override { g_texture_cache->EndLateRead(std::move(read)); }
 	void Move() override;
 	void Draw() override;
 
@@ -908,4 +919,5 @@ public:
 
 	/// Does the current draw allow using AA1 coverage (if AA1 is enabled).
 	bool IsCoverageAlphaSupported() override;
+	bool LineCoverageIsVertexAlpha() const override;
 };

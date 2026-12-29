@@ -67,9 +67,9 @@ bool GSreopen(bool recreate_device, bool recreate_renderer, GSRendererType new_r
 void GSreset(bool hardware_reset);
 void GSclose();
 void GSwriteCSR(u32 csr);
-void GSInitAndReadFIFO(u8* mem, u32 size, bool force_synchronous = false);
+void GSInitAndReadFIFO(u8* mem, u32 size);
+void GSLateRead(u32 number, u32 number_here, u32 field, bool wait); // the read that the registers describe, for GSLateReads
 void GSReadLocalMemoryUnsync(u8* mem, u32 qwc, u64 BITBLITBUF, u64 TRXPOS, u64 TRXREG);
-bool GSShouldReadFIFOSynchronously(u32 qwc, u64 BITBLITBUF, u64 TRXPOS, u64 TRXREG);
 void GSgifTransfer(const u8* mem, u32 size);
 /// A vsync packet: the registers of the next scanout are in place. GSFinishField() comes first, while those of the
 /// field before still are, and shows that field if it was not shown yet (GSFieldShow.h).
@@ -154,6 +154,11 @@ void GSDrainBackQueue();
 // `close_now` closes an open dump at once; a paused game never reaches its next frame.
 void GSStopGSDump(bool close_now = false);
 void GSPresentCurrentFrame();
+
+/// For the GS thread without work: whether a present waits for the GPU (GSDevice::PresentHeld), and a look at it. The look
+/// takes up to a millisecond, or as long as the GPU needs with `at_once`, after which none is held.
+bool GSIsPresentHeld();
+void GSPresentHeld(bool at_once);
 void GSThrottlePresentation();
 void GSGameChanged(const std::string& serial, u32 crc);
 void GSSetPortraitRenderTopAlign(bool enabled);

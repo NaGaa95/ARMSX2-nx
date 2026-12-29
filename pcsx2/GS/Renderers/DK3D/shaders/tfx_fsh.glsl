@@ -974,8 +974,8 @@ void main()
 
 	if ((sel_scanmsk & 2u) != 0u)
 	{
-		// SCANMSK masks native scanlines; reduce the device row to its owning line first.
-		if ((uint(floor(gl_FragCoord.y) / RtScaleFactor) & 1u) == (sel_scanmsk & 1u))
+		// SCANMSK weaves two fields into one frame: device rows, as the deinterlace shaders count them.
+		if ((uint(gl_FragCoord.y) & 1u) == (sel_scanmsk & 1u))
 			discard;
 	}
 

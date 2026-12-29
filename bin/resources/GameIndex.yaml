@@ -14416,7 +14416,6 @@ SLED-53731:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLED-53732:
@@ -22621,6 +22620,7 @@ SLES-53044:
   compat: 5
   speedHacks:
     instantVU1: 0 # Significantly improves game speed.
+    dynamicPacing: 1
   gsHWFixes:
     preloadFrameData: 1 # Fixes overbrightness.
     cpuSpriteRenderBW: 1 # Fixes broken window and shadow rendering.
@@ -22947,6 +22947,7 @@ SLES-53151:
   region: "PAL-I"
   speedHacks:
     instantVU1: 0 # Significantly improves game speed.
+    dynamicPacing: 1
   gsHWFixes:
     preloadFrameData: 1 # Fixes overbrightness.
     cpuSpriteRenderBW: 1 # Fixes broken window and shadow rendering.
@@ -24806,7 +24807,6 @@ SLES-53729:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLES-53730:
@@ -24816,7 +24816,6 @@ SLES-53730:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLES-53734:
@@ -28319,6 +28318,9 @@ SLES-54820:
   name: "Stuntman - Ignition"
   region: "PAL-M5"
   compat: 5
+  clampModes:
+    eeClampMode: 4 # Fixes AI pathing.
+    vu0ClampMode: 4 # Fixes AI pathing.
   gameFixes:
     - VIFFIFOHack
   gsHWFixes:
@@ -33196,7 +33198,6 @@ SLKA-25330:
     minimumBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLKA-25331:
@@ -34322,7 +34323,6 @@ SLPM-55034:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLPM-55035:
@@ -49034,7 +49034,6 @@ SLPM-66206:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLPM-66207:
@@ -49544,6 +49543,7 @@ SLPM-66277:
   region: "NTSC-J"
   speedHacks:
     instantVU1: 0 # Significantly improves game speed.
+    dynamicPacing: 1
   gsHWFixes:
     preloadFrameData: 1 # Fixes overbrightness.
     cpuSpriteRenderBW: 1 # Fixes broken window and shadow rendering.
@@ -51897,7 +51897,6 @@ SLPM-66651:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLPM-66652:
@@ -53501,6 +53500,9 @@ SLPM-66910:
   name-sort: "すたんとまん:いぐにっしょん"
   name-en: "Stuntman - Ignition"
   region: "NTSC-J"
+  clampModes:
+    eeClampMode: 4 # Fixes AI pathing.
+    vu0ClampMode: 4 # Fixes AI pathing.
   gameFixes:
     - VIFFIFOHack
   gsHWFixes:
@@ -70724,7 +70726,6 @@ SLUS-21026:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLUS-21027:
@@ -74505,6 +74506,9 @@ SLUS-21626:
   name: "Stuntman - Ignition"
   region: "NTSC-U"
   compat: 5
+  clampModes:
+    eeClampMode: 4 # Fixes AI pathing.
+    vu0ClampMode: 4 # Fixes AI pathing.
   gameFixes:
     - VIFFIFOHack
   gsHWFixes:
@@ -76836,7 +76840,6 @@ SLUS-29117:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLUS-29118:
@@ -76954,6 +76957,7 @@ SLUS-29147:
   region: "NTSC-U"
   speedHacks:
     instantVU1: 0 # Significantly improves game speed.
+    dynamicPacing: 1
   gsHWFixes:
     preloadFrameData: 1 # Fixes overbrightness.
     cpuSpriteRenderBW: 1 # Fixes broken window and shadow rendering.
@@ -76996,7 +77000,6 @@ SLUS-29152:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLUS-29153:
@@ -77117,7 +77120,6 @@ SLUS-29172:
     recommendedBlendingLevel: 4 # Fixes ground texture rendering.
     autoFlush: 1 # Post-processing.
     halfPixelOffset: 2 # Offset post-processing.
-    texturePreloading: 1 # Improves performance.
     textureInsideRT: 1 # Fixes per line drawing.
     getSkipCount: "GSC_Battlefield2" # Depth clear.
 SLUS-29173:

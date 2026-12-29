@@ -14,6 +14,7 @@
 #include "Elfheader.h"
 #include "EECycleRate.h"
 #include "EECycleRateSampler.h"
+#include "FastForwardResolution.h"
 #include "FW.h"
 #include "GS.h"
 #include "GSPace.h"
@@ -127,6 +128,7 @@
 // for the sysfs capacity nodes (they report st_size == 0, so buffered reads come back empty).
 #include <algorithm>
 #include <bit>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -195,6 +197,7 @@ namespace VMManager
 	static void ApplyArcadeSessionSettings(SettingsInterface& si);
 	static u32 GetCRCForPatches();
 	static void UpdateDiscDetails(bool booting);
+	static std::string GetMemcardFilters();
 	static void ClearDiscDetails();
 	static void HandleELFChange(bool verbose_patches_if_changed);
 	static void UpdateELFInfo(std::string elf_path);
@@ -343,6 +346,24 @@ static LimiterModeType s_limiter_mode = LimiterModeType::Nominal;
 static LimiterModeType s_volume_limiter_mode = LimiterModeType::Nominal;
 static bool s_enable_fast_forward_graphics = false;
 static bool s_fast_forward_graphics = false;
+static bool s_fast_forward_requested = false;
+static FastForwardResolution s_fast_forward_resolution;
+static u64 s_fast_forward_last_field = 0;
+
+static void ResetFastForwardResolution()
+{
+	s_fast_forward_resolution = {};
+	s_fast_forward_last_field = 0;
+}
+
+static void RestartFastForwardResolution()
+{
+	const bool restore = s_fast_forward_resolution.Native();
+	ResetFastForwardResolution();
+	if (restore && MTGS::IsOpen())
+		MTGS::ApplySettings();
+}
+
 static s64 s_limiter_ticks_per_frame = 0;
 static u64 s_limiter_frame_start = 0;
 // Processing time of the fields, for Dynamic Pacing's processor-late vote. CPU thread.
@@ -423,6 +444,7 @@ void VMManager::Internal::SetLimiterForTests(LimiterModeType mode, float speed, 
 	s_limiter_mode = mode;
 	s_target_speed = speed;
 	s_enable_fast_forward_graphics = enable_fast_forward_graphics;
+	s_fast_forward_requested = true;
 	UpdateLimiterGraphics(false);
 	s_limiter_ticks_per_frame = static_cast<s64>(GetTickFrequency() / 60);
 	s_limiter_frame_start = 1;
@@ -431,6 +453,11 @@ void VMManager::Internal::SetLimiterForTests(LimiterModeType mode, float speed, 
 void VMManager::Internal::SetStateForTests(VMState state)
 {
 	s_state.store(state, std::memory_order_release);
+}
+
+void VMManager::Internal::SetDiscSerialForTests(std::string serial)
+{
+	s_disc_serial = std::move(serial);
 }
 #endif
 
@@ -749,6 +776,9 @@ void VMManager::SetState(VMState state, bool keep_taps)
 		{
 			PerformanceMetrics::Reset();
 			ResetFrameLimiter();
+			s_fast_forward_last_field = 0;
+			if (!s_fast_forward_resolution.Native() && s_fast_forward_resolution.Sampling())
+				ResetFastForwardResolution();
 			// What the player tapped while paused was not for the game.
 			if (!keep_taps)
 				Pad::ForgetUnreadPresses();
@@ -1854,10 +1884,21 @@ void VMManager::Internal::UpdateEmuFolders()
 	const std::string old_patches_directory(EmuFolders::Patches);
 	const std::string old_memcards_directory(EmuFolders::MemoryCards);
 	const std::string old_textures_directory(EmuFolders::Textures);
+	const std::string old_game_settings_directory(EmuFolders::GameSettings);
+	const std::string old_input_profiles_directory(EmuFolders::InputProfiles);
 
 	auto lock = Host::GetSettingsLock();
 	EmuFolders::LoadConfig(*Host::Internal::GetBaseSettingsLayer());
-	EmuFolders::EnsureFoldersExist();
+
+	// These folders were made at the start. When one is gone, and no other was chosen for it, its card was taken out. A new
+	// one in its place would pass for the one on the card, with nothing in it.
+	const auto gone = [](const std::string& folder) { return !folder.empty() && !FileSystem::DirectoryExists(folder.c_str()); };
+	if (!gone(EmuFolders::Settings) &&
+		!(EmuFolders::GameSettings == old_game_settings_directory && gone(EmuFolders::GameSettings)) &&
+		!(EmuFolders::InputProfiles == old_input_profiles_directory && gone(EmuFolders::InputProfiles)))
+	{
+		EmuFolders::EnsureFoldersExist();
+	}
 
 	if (VMManager::HasValidVM())
 	{
@@ -1867,16 +1908,10 @@ void VMManager::Internal::UpdateEmuFolders()
 
 		if (EmuFolders::MemoryCards != old_memcards_directory)
 		{
-			std::string memcardFilters = "";
-			if (const GameDatabaseSchema::GameEntry* game = GameDatabase::findGame(s_disc_serial))
-			{
-				memcardFilters = game->memcardFiltersAsString();
-			}
-
 			AutoEject::SetAll();
 
 			if (!GSDumpReplayer::IsReplayingDump())
-				FileMcd_Reopen(memcardFilters.empty() ? s_disc_serial : memcardFilters);
+				FileMcd_Reopen(GetMemcardFilters());
 		}
 
 		if (EmuFolders::Textures != old_textures_directory)
@@ -1968,6 +2003,14 @@ std::string VMManager::GetSerialForGameSettings()
 void (*g_android_before_game_settings_load)(const std::string& serial, const std::string& path) = nullptr;
 #endif
 
+// A running game keeps the settings it has while their file cannot be read, as when its card was taken out. Without them
+// it would go on with the global ones in the middle of play. Settings of another file are not kept.
+static std::unique_ptr<INISettingsInterface> KeepSettingsOf(
+	const std::string_view filename, std::unique_ptr<INISettingsInterface>& in_use)
+{
+	return (in_use && in_use->GetFileName() == filename) ? std::move(in_use) : nullptr;
+}
+
 bool VMManager::UpdateGameSettingsLayer()
 {
 	std::unique_ptr<INISettingsInterface> new_interface;
@@ -1980,10 +2023,10 @@ bool VMManager::UpdateGameSettingsLayer()
 			g_android_before_game_settings_load(serial, GetGameSettingsPath(serial, s_disc_crc));
 #endif
 		std::string filename(FindGameSettingsPath(serial, s_disc_crc));
-		if (FileSystem::FileExists(filename.c_str()))
+		if (!FileSystem::FileIsAbsent(filename.c_str()))
 		{
 			Console.WriteLn("Loading game settings from '%s'...", filename.c_str());
-			new_interface = std::make_unique<INISettingsInterface>(std::move(filename));
+			new_interface = std::make_unique<INISettingsInterface>(filename);
 #ifdef __ANDROID__
 			const bool editable = new_interface->LoadForEdit();
 #else
@@ -1991,8 +2034,18 @@ bool VMManager::UpdateGameSettingsLayer()
 #endif
 			if (!editable && !new_interface->Load())
 			{
-				Console.Error("Failed to parse game settings ini '%s'", new_interface->GetFileName().c_str());
-				new_interface.reset();
+				Console.Error("Failed to read game settings ini '%s'", filename.c_str());
+				new_interface = KeepSettingsOf(filename, s_game_settings_interface);
+				// The file of the old name is not found while nothing can be found.
+				if (!new_interface && s_disc_crc != 0)
+					new_interface = KeepSettingsOf(GetGameSettingsPath({}, s_disc_crc), s_game_settings_interface);
+				if (new_interface || FileSystem::FileExists(filename.c_str()))
+				{
+					Host::AddIconOSDMessage("GameSettingsUnread", ICON_FA_TRIANGLE_EXCLAMATION,
+						new_interface ? TRANSLATE_SV("VMManager", "The settings of this game cannot be read. It keeps the ones it has.") :
+										TRANSLATE_SV("VMManager", "The settings of this game cannot be read. It runs with the global settings."),
+						Host::OSD_WARNING_DURATION);
+				}
 			}
 #ifdef __ANDROID__
 			else if (!editable)
@@ -2026,15 +2079,16 @@ bool VMManager::UpdateGameSettingsLayer()
 	if (!input_profile_name.empty())
 	{
 		const std::string filename(GetInputProfilePath(input_profile_name));
-		if (FileSystem::FileExists(filename.c_str()))
+		if (!FileSystem::FileIsAbsent(filename.c_str()))
 		{
 			Console.WriteLn("Loading input profile from '%s'...", filename.c_str());
-			input_interface = std::make_unique<INISettingsInterface>(std::move(filename));
+			input_interface = std::make_unique<INISettingsInterface>(filename);
 			if (!input_interface->Load())
 			{
-				Console.Error("Failed to parse input profile ini '%s'", input_interface->GetFileName().c_str());
-				input_interface.reset();
-				input_profile_name = {};
+				Console.Error("Failed to read input profile ini '%s'", filename.c_str());
+				input_interface = KeepSettingsOf(filename, s_input_settings_interface);
+				if (!input_interface)
+					input_profile_name = {};
 			}
 		}
 		else
@@ -2055,9 +2109,21 @@ bool VMManager::ReloadGameSettingsLayer()
 	return UpdateGameSettingsLayer();
 }
 
+/// The saves a folder memory card shows.
+std::string VMManager::GetMemcardFilters()
+{
+	std::unique_lock lock(s_info_mutex);
+	// The empty part after the slash matches every folder, so the PS2's own menu lists all saves.
+	if (s_disc_serial == BiosSerial && s_current_crc == 0)
+		return "/";
+
+	const GameDatabaseSchema::GameEntry* game = GameDatabase::findGame(s_disc_serial);
+	std::string filters = game ? game->memcardFiltersAsString() : std::string();
+	return filters.empty() ? s_disc_serial : filters;
+}
+
 void VMManager::UpdateDiscDetails(bool booting)
 {
-	std::string memcardFilters;
 	{
 		// Only need to protect writes with the mutex.
 		std::unique_lock lock(s_info_mutex);
@@ -2164,8 +2230,6 @@ void VMManager::UpdateDiscDetails(bool booting)
 				{
 					title = std::move(game_title);
 				}
-
-				memcardFilters = game->memcardFiltersAsString();
 			}
 			else
 			{
@@ -2221,7 +2285,7 @@ void VMManager::UpdateDiscDetails(bool booting)
 		Achievements::GameChanged(s_disc_crc, s_current_crc);
 		ReloadPINE();
 		UpdateDiscordPresence(s_state.load(std::memory_order_relaxed) == VMState::Initializing);
-		FileMcd_Reopen(memcardFilters.empty() ? s_disc_serial : memcardFilters);
+		FileMcd_Reopen(GetMemcardFilters());
 	}
 }
 
@@ -2342,13 +2406,26 @@ u32 VMManager::GetCRCForPatches()
 	return Arcade::IsActive() ? 0 : s_current_crc;
 }
 
+// Keep the operation that failed when adding the translated boot message. Android can then
+// offer to restore access without guessing from the display name or the wording of the error.
+static Error::Type FileAccessFailure(int code)
+{
+	return (code == EACCES || code == EPERM) ? Error::Type::PermissionDenied : Error::Type::FileUnavailable;
+}
+
+static void SetMissingGameError(Error* error, const std::string& filename)
+{
+	const Error::Type type = FileAccessFailure(errno);
+	Error::SetString(error, fmt::format(TRANSLATE_FS("VMManager", "Requested filename '{}' does not exist."), filename), type);
+}
+
 bool VMManager::AutoDetectSource(const std::string& filename, Error* error)
 {
 	if (!filename.empty())
 	{
 		if (!FileSystem::FileExists(filename.c_str()))
 		{
-			Error::SetStringFmt(error, TRANSLATE_FS("VMManager", "Requested filename '{}' does not exist."), filename);
+			SetMissingGameError(error, filename);
 			return false;
 		}
 
@@ -2837,8 +2914,7 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 		if (boot_params.source_type.value() == CDVD_SourceType::Iso &&
 			!FileSystem::FileExists(boot_params.filename.c_str()))
 		{
-			Error::SetStringFmt(error,
-				TRANSLATE_FS("VMManager", "Requested filename '{}' does not exist."), boot_params.filename);
+			SetMissingGameError(error, boot_params.filename);
 			return VMBootResult::StartupFailure;
 		}
 
@@ -2917,9 +2993,14 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 	Console.WriteLn("Opening CDVD...");
 	if (!DoCDVDopen(&cdvd_error))
 	{
-		Error::SetStringFmt(error, TRANSLATE_FS("VMManager", "Failed to open CDVD '{}': {}."),
+		Error::Type type = cdvd_error.GetType();
+		if (type == Error::Type::Errno)
+			type = FileAccessFailure(cdvd_error.GetErrno());
+		else if (type == Error::Type::User || type == Error::Type::None)
+			type = Error::Type::ReadFailed;
+		Error::SetString(error, fmt::format(TRANSLATE_FS("VMManager", "Failed to open CDVD '{}': {}."),
 			Path::GetDisplayFileName(CDVDsys_GetFile(CDVDsys_GetSourceType())),
-			cdvd_error.GetDescription());
+			cdvd_error.GetDescription()), type);
 		return VMBootResult::StartupFailure;
 	}
 	ScopedGuard close_cdvd(&DoCDVDclose);
@@ -2985,6 +3066,7 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 	if (Achievements::IsHardcoreModeActive() && (!state_to_load.empty() || DebugInterface::getPauseOnEntry()))
 		return VMBootResult::PromptDisableHardcoreMode;
 
+	s_fast_forward_requested = boot_params.start_turbo.value_or(false);
 	if (boot_params.start_unlimited.value_or(false))
 		s_limiter_mode = LimiterModeType::Unlimited;
 	else if (boot_params.start_turbo.value_or(false))
@@ -3410,6 +3492,7 @@ void VMManager::Reset()
 	}
 
 	ResetFrameLimiter();
+	RestartFastForwardResolution();
 	GSPace::OnBoot();
 	AutoTune::OnSceneChanged();
 	Placement::OnSceneChanged();
@@ -3512,6 +3595,10 @@ static void FinishStateLoad(const char* filename)
 {
 	Host::OnSaveStateLoaded(filename, true);
 	GSPace::OnStateLoaded();
+	RestartFastForwardResolution();
+	// A state taken in the game skips the entry point, which normally reports this.
+	if (s_elf_executed)
+		VMManager::NotifyBootPatchesApplied();
 	PadScript::OnStateLoaded();
 	if (g_InputRecording.isActive())
 	{
@@ -3598,7 +3685,7 @@ bool VMManager::DoLoadState(const char* filename, Error* error)
 }
 
 // The machine as it is now, for a save state.
-static std::unique_ptr<ArchiveEntryList> DownloadState(Error* error)
+static std::unique_ptr<ArchiveEntryList> DownloadState(const char* filename, Error* error)
 {
 	if (GSDumpReplayer::IsReplayingDump())
 	{
@@ -3612,13 +3699,14 @@ static std::unique_ptr<ArchiveEntryList> DownloadState(Error* error)
 	}
 
 	IopThread::VmHold iop_hold;
+	Host::OnSaveStateSaving(filename);
 	return SaveState_DownloadState(error);
 }
 
 void VMManager::DoSaveState(const char* filename, s32 slot_for_message, bool zip_on_thread, bool backup_old_state, std::function<void(const std::string&)> error_callback)
 {
 	Error error;
-	std::unique_ptr<ArchiveEntryList> elist = DownloadState(&error);
+	std::unique_ptr<ArchiveEntryList> elist = DownloadState(filename, &error);
 	if (!elist)
 	{
 		error_callback(error.GetDescription());
@@ -3905,7 +3993,7 @@ bool VMManager::SaveStateToBuffer(std::vector<u8>* state, Error* error)
 		return false;
 	}
 
-	std::unique_ptr<ArchiveEntryList> elist = DownloadState(error);
+	std::unique_ptr<ArchiveEntryList> elist = DownloadState("<memory>", error);
 	return elist && SaveState_ZipToBuffer(std::move(elist), SaveState_SaveScreenshot(), state, error);
 }
 
@@ -3924,10 +4012,11 @@ LimiterModeType VMManager::GetLimiterMode()
 	return s_limiter_mode;
 }
 
-void VMManager::SetLimiterMode(LimiterModeType type)
+void VMManager::SetLimiterMode(LimiterModeType type, bool fast_forward_requested)
 {
 	// A new explicit selection supersedes a held hotkey, even when the mode is unchanged.
 	Internal::ResetVMHotkeyState();
+	s_fast_forward_requested = fast_forward_requested;
 	s_limiter_mode = type;
 	UpdateTargetSpeed();
 }
@@ -4289,6 +4378,7 @@ void VMManager::SetAndroidFrameCap(u32 fps)
 
 void VMManager::Internal::FrameRateChanged()
 {
+	RestartFastForwardResolution();
 #ifdef __ANDROID__
 	// A saved cap can become effective or ineffective when the game changes video mode.
 	SetAndroidFrameCap(GSGetMaxPresentFps());
@@ -4892,12 +4982,17 @@ void VMManager::UpdateLimiterGraphics(bool speed_changed)
 		(s_limiter_mode == LimiterModeType::Unlimited ||
 			(s_limiter_mode == LimiterModeType::Turbo && EmuConfig.EmulationSpeed.TurboScalar > 1.0f));
 	const bool changed = fast != s_fast_forward_graphics;
+	const bool was_native = s_fast_forward_resolution.Native();
+	if (changed || speed_changed || !s_fast_forward_requested)
+		ResetFastForwardResolution();
 	s_fast_forward_graphics = fast;
 	if (!MTGS::IsOpen())
 		return;
 
 	// Presentation mode selection must see the new frame generation setting.
-	if (changed && (EmuConfig.GS.UpscaleMultiplier != 1.0f || EmuConfig.GS.LsfgEnabled))
+	const bool change_scale = EmuConfig.GS.FastForwardResolution == FastForwardResolutionMode::Native &&
+		EmuConfig.GS.UpscaleMultiplier != 1.0f;
+	if ((changed && (change_scale || EmuConfig.GS.LsfgEnabled)) || was_native != s_fast_forward_resolution.Native())
 		MTGS::ApplySettings();
 	if (changed || (speed_changed && !fast))
 		MTGS::UpdateVSyncMode();
@@ -4910,7 +5005,9 @@ Pcsx2Config::GSOptions VMManager::GetEffectiveGSOptions()
 	{
 		// Keep the game's geometry fixes. Changing them purges cached targets
 		// that the game may still need for the next picture.
-		options.UpscaleMultiplier = 1.0f;
+		if (options.FastForwardResolution == FastForwardResolutionMode::Native ||
+			(options.FastForwardResolution == FastForwardResolutionMode::Auto && s_fast_forward_resolution.Native()))
+			options.UpscaleMultiplier = 1.0f;
 		options.LsfgEnabled = false;
 	}
 	return options;
@@ -5078,8 +5175,30 @@ void VMManager::Internal::EntryPointCompilingOnCPUThread()
 
 }
 
+static void UpdateFastForwardResolution()
+{
+	if (!s_fast_forward_requested || EmuConfig.GS.FastForwardResolution != FastForwardResolutionMode::Auto ||
+		EmuConfig.GS.UpscaleMultiplier <= 1.0f || !s_fast_forward_resolution.Sampling())
+		return;
+
+	const u64 now = GetCPUTicks();
+	const u64 last = std::exchange(s_fast_forward_last_field, now);
+	if (!last)
+		return;
+
+	const double elapsed = static_cast<double>(now - last) / GetTickFrequency();
+	const double goal = FastForwardResolution::Goal(EmuConfig.EmulationSpeed.NominalScalar, s_target_speed);
+	const bool was_native = s_fast_forward_resolution.Native();
+	s_fast_forward_resolution.OnField(elapsed, 1.0 / VMManager::GetFrameRate(), goal);
+	if (was_native != s_fast_forward_resolution.Native() && MTGS::IsOpen())
+		MTGS::ApplySettings();
+}
+
 void VMManager::Internal::VSyncOnCPUThread()
 {
+	if (s_fast_forward_graphics)
+		UpdateFastForwardResolution();
+
 	Pad::UpdateMacroButtons();
 
 	Patch::ApplyVsyncPatches();
@@ -5243,6 +5362,10 @@ void VMManager::CheckForGSConfigChanges(const Pcsx2Config& old_config)
 	if (EmuConfig.GS == old_config.GS)
 		return;
 
+	if (EmuConfig.GS.FastForwardResolution != old_config.GS.FastForwardResolution ||
+		EmuConfig.GS.UpscaleMultiplier != old_config.GS.UpscaleMultiplier || EmuConfig.GS.Renderer != old_config.GS.Renderer)
+		ResetFastForwardResolution();
+
 #ifdef __ANDROID__
 	if (EmuConfig.GS.LsfgEnabled != old_config.GS.LsfgEnabled ||
 		EmuConfig.GS.VsyncQueueSize != old_config.GS.VsyncQueueSize ||
@@ -5276,6 +5399,8 @@ void VMManager::CheckForEmulationSpeedConfigChanges(const Pcsx2Config& old_confi
 		return;
 
 	Console.WriteLn("Updating emulation speed configuration");
+	if (EmuConfig.EmulationSpeed.NominalScalar != old_config.EmulationSpeed.NominalScalar)
+		RestartFastForwardResolution();
 	UpdateTargetSpeed();
 }
 
@@ -5337,17 +5462,8 @@ void VMManager::CheckForMemoryCardConfigChanges(const Pcsx2Config& old_config)
 	Console.WriteLn("Updating memory card configuration");
 
 	// force reindexing, mc folder code is janky
-	std::string sioSerial;
-	{
-		std::unique_lock lock(s_info_mutex);
-		if (const GameDatabaseSchema::GameEntry* game = GameDatabase::findGame(s_disc_serial))
-			sioSerial = game->memcardFiltersAsString();
-		if (sioSerial.empty())
-			sioSerial = s_disc_serial;
-	}
-
 	if (!GSDumpReplayer::IsReplayingDump())
-		FileMcd_Reopen(sioSerial);
+		FileMcd_Reopen(GetMemcardFilters());
 }
 
 void VMManager::CheckForMiscConfigChanges(const Pcsx2Config& old_config)
@@ -5400,8 +5516,8 @@ void VMManager::CheckForMiscConfigChanges(const Pcsx2Config& old_config)
 void VMManager::CheckForConfigChanges(const Pcsx2Config& old_config)
 {
 	PineDebug::CheckPolicy();
-#ifdef __ANDROID__
-	// Android's live Turbo multiplier comes from the slider. Neither a settings
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+	// The live Turbo multiplier comes from the slider or a shortcut. Neither a settings
 	// reload nor an ELF change should replace it with the INI default.
 	if (HasValidVM() && s_limiter_mode == LimiterModeType::Turbo)
 		EmuConfig.EmulationSpeed.TurboScalar = old_config.EmulationSpeed.TurboScalar;
@@ -5409,8 +5525,10 @@ void VMManager::CheckForConfigChanges(const Pcsx2Config& old_config)
 #if defined(__APPLE__) && TARGET_OS_IPHONE
 	// GSreopen would recreate the Metal device under the running game, so a
 	// renderer, AA1 or back thread change brought in by a reload waits for the next boot.
+	// So does another memory card: a game keeps the card table it has read.
 	if (MTGS::IsOpen())
 	{
+		std::copy(std::begin(old_config.Mcd), std::end(old_config.Mcd), std::begin(EmuConfig.Mcd));
 		EmuConfig.GS.Renderer = old_config.GS.Renderer;
 		EmuConfig.GS.HWAA1 = old_config.GS.HWAA1;
 		EmuConfig.GS.BackThread = old_config.GS.BackThread;

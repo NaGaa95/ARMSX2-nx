@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstring>
 #include <new>
+#include <optional>
 
 // Make sure buffer size is bigger than the cutoff where PCSX2 emulates a seek
 // If buffers are smaller than that, we can't keep up with linear reads
@@ -66,7 +67,7 @@ size_t ThreadedFileReader::CopyBlocks(void* dst, const void* src, size_t size) c
 void ThreadedFileReader::Loop()
 {
 	// The EE thread sleeps on a read this thread has not read ahead: it runs where the EE does, not with the helpers.
-	const Placement::ScopedFollower follow(Placement::Thread::EE);
+	std::optional<Placement::ScopedFollower> follow(std::in_place, Placement::Thread::EE);
 	Threading::SetNameOfCurrentThread("ISO Decompress");
 #ifdef __SWITCH__
 	// (CHD/CSO decompression on core 3, below audio and input, off the emulation threads' cores)
@@ -82,6 +83,12 @@ void ThreadedFileReader::Loop()
 
 		if (m_quit)
 			return;
+
+		if (m_background && follow)
+		{
+			follow.reset();
+			Placement::PlaceCallingThreadAsHelper();
+		}
 
 		u64 requestOffset;
 		u32 requestSize;
@@ -399,6 +406,11 @@ size_t FileBlockReader::Read(std::FILE* fp, u64 offset, void* dst, size_t size)
 	return done;
 }
 #endif
+void ThreadedFileReader::RunInBackground()
+{
+	std::lock_guard<std::mutex> l(m_mtx);
+	m_background = true;
+}
 
 bool ThreadedFileReader::Open(std::string filename, Error* error)
 {
