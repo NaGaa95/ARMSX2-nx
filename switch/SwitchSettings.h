@@ -12,6 +12,7 @@
 namespace SwitchSettings
 {
 inline constexpr char CPU_BOOST_KEY[] = "Switch/KeepCpuBoost";
+inline constexpr char DIRECT_RAM_KEY[] = "EmuCore/CPU/Recompiler/EnableDirectRam";
 
 // OT_STATUS: a line the launcher fills in (Lossless.dll installed or missing), no setting of its own.
 enum OType { OT_CHOICE, OT_RANGE, OT_SCALED_RANGE, OT_SUBMENU, OT_TEXT, OT_FILE, OT_STATUS };
@@ -397,6 +398,9 @@ inline constexpr Opt S_cpu[] = {
   O_BOOL("Instant VU1",      "EmuCore/Speedhacks/vu1Instant", "true"),
   O_BOOL("VU flag hack",     "EmuCore/Speedhacks/vuFlagHack", "true"),
   O_BOOL("VU1 ahead-of-time compiler", "EmuCore/CPU/Recompiler/EnableVUAot", "true"),
+#ifdef __SWITCH2__
+  O_BOOL("Fast memory access", DIRECT_RAM_KEY, "true"),
+#endif
   O_CHOICE("IOP thread",     "EmuCore/Speedhacks/IOPThreadChoice", C_threadChoice, "0"),
   O_BOOL("Fast CDVD",        "EmuCore/Speedhacks/fastCDVD", "false"),
   O_BOOL("Automatic performance tuning", "EmuCore/AutoTune", "false"),

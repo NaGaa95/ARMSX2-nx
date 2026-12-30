@@ -608,6 +608,7 @@ static const SettingHelpEntry SETTING_HELP[] = {
    "Selects the language used by the launcher. System follows the language configured on the Switch. Game names, paths, server messages and user-entered text are never translated."},
 #ifdef __SWITCH2__
   {CPU_BOOST_KEY, "Console clocks", "Keeps CPU boost active throughout the game. It raises the CPU clock and lowers the GPU clock. The quick menu can change it for the current session."},
+  {DIRECT_RAM_KEY, "CPU emulation", "Lets the PS2's main CPU reach its memory directly instead of looking every address up. Turn it off only if a game misbehaves."},
   {GAMESHARE_SWAP_KEY, "GameShare",
    "Press Minus on a game to play it with another Nintendo Switch or Switch 2 console. Chooses which controller the other console plays: controller 2, or controller 1 while this console's controller becomes controller 2. The quick menu of either console can change it during play."},
 #else

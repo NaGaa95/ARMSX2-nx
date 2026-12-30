@@ -30,6 +30,7 @@
 #include "IopThread/IopThreadMode.h"
 #include "arm64/BaseblockEx-arm64.h"
 #include "arm64/BlockLut-arm64.h"
+#include "arm64/DirectRam-arm64.h"
 #include "arm64/RecCrashReport-arm64.h"
 #include "arm64/RecErrorReport-arm64.h"
 #include "R5900OpcodeTables.h"
@@ -781,6 +782,10 @@ static const void* _DynGen_EnterRecompiledCode()
 		armMoveAddressToReg(RSCRATCHADDR, &vtlb_private::vtlbdata.fastmem_base);
 		armAsm->Ldr(RFASTMEMBASE, a64::MemOperand(RSCRATCHADDR));
 	}
+	else if (CHECK_DIRECT_RAM)
+	{
+		armMoveAddressToReg(RFASTMEMBASE, eeMem->Main);
+	}
 
 	// Load &cpuRegs into RSTATE. Callee-saved, never modified by C, so this
 	// load happens once per JIT entry. Subsequent cpuRegs.X accesses become
@@ -881,6 +886,8 @@ static void _DynGen_Dispatchers()
 	cop2DynGenSyncStubs();
 	cop2DynGenModelStubs();
 	fpuDynGenModelStubs();
+	if (CHECK_DIRECT_RAM)
+		DirectRam::EmitMissStubs();
 
 	JITCompile = _DynGen_JITCompile();
 	EnterRecompiledCode = _DynGen_EnterRecompiledCode();
@@ -2835,7 +2842,7 @@ u32 recTestColdIslandBodiesEmitted()
 // arena, where an island would have no hot block to hang from.
 static bool s_emittingColdSideExits = false;
 
-static void recEmitColdIsland(const std::function<void(a64::Label*)>& toIsland, std::function<void()> body)
+static void recEmitColdIsland(const std::function<void(a64::Label*)>& toIsland, std::function<void()> body, u32 skipped = 0)
 {
 	// A side exit compiles only an unswapped delay slot, and TrySwapDelaySlot
 	// always swaps the COP1 and COP2 arithmetic that asks for islands.
@@ -2844,13 +2851,25 @@ static void recEmitColdIsland(const std::function<void(a64::Label*)>& toIsland, 
 	x.label = std::make_unique<a64::Label>();
 	x.body = std::move(body);
 	toIsland(x.label.get());
-	x.resume = armGetCurrentCodePointer();
+	x.resume = armGetCurrentCodePointer() + skipped;
 	s_coldIslands.push_back(std::move(x));
 }
 
-void recEmitColdIslandBranch(a64::Condition cond, std::function<void()> body)
+// The body comes back `skipped` bytes after the branch: it does the work of that code.
+void recEmitColdIslandBranch(a64::Condition cond, std::function<void()> body, u32 skipped)
 {
-	recEmitColdIsland([cond](a64::Label* l) { armAsm->B(l, cond); }, std::move(body));
+	recEmitColdIsland([cond](a64::Label* l) { armAsm->B(l, cond); }, std::move(body), skipped);
+}
+
+// Whether the memory access at guest_pc is compiled without a call in its block, which leaves every register as it is.
+bool recAccessKeepsRegisters(u32 guest_pc)
+{
+	switch (DirectRam::GetAccess(guest_pc))
+	{
+		case DirectRam::Access::Fastmem: return true;
+		case DirectRam::Access::Softmem: return false;
+		default: return !s_emittingColdSideExits; // (their other addresses need an island)
+	}
 }
 
 void recEmitColdIslandCbz(const a64::Register& rt, std::function<void()> body)
@@ -3595,8 +3614,7 @@ static bool delaySlotNeedsBranchBracket(u32 code, const R5900::OPCODE& op)
 	{
 		// Same test every memory emitter makes for its own access (pc is the
 		// delay slot's here; it advances after the slot compiles).
-		const bool fastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
-		return !fastmem; // softmem keeps the staged TLB-miss divert's seam
+		return !recAccessKeepsRegisters(pc); // softmem keeps the staged TLB-miss divert's seam
 	}
 	const u32 primary = code >> 26;
 	if (primary == 0x00)
@@ -4707,6 +4725,7 @@ static void recResetRaw()
 	// else prunes the map, and it would otherwise accumulate for the whole VM
 	// session. Mirrors x86 iR5900.cpp.
 	vtlb_ClearLoadStoreInfo();
+	DirectRam::Reset();
 	s_maxBlockBytes = 0;
 
 	memset(manual_page, 0, sizeof(manual_page));
@@ -5013,6 +5032,14 @@ static void recResetEE()
 	recResetRaw();
 }
 
+// For code that runs under recompiled code, which has to end its block with an event test: nothing that is compiled runs
+// again.
+void recResetAtEventTest()
+{
+	eeRecNeedsReset = true;
+	cpuRegs.nextEventCycle = cpuRegs.cycle;
+}
+
 static void recStep()
 {
 }
@@ -5086,7 +5113,7 @@ static void clearSlotTranslation()
 
 static void recExecute()
 {
-	if (eeRecNeedsReset)
+	if (eeRecNeedsReset || DirectRam::IsStale())
 	{
 		eeRecNeedsReset = false;
 		recResetRaw();
@@ -5125,6 +5152,8 @@ static void recExecute()
 s32 recEeExecuteBlock(s32 cycles, u32 park_pc)
 {
 	const s32 cap = std::min(cycles, kExecuteBlockSafetyCap);
+	if (DirectRam::IsStale())
+		recResetRaw();
 
 	g_eeHarnessActive = true;
 	g_eeHarnessParkPc = park_pc;

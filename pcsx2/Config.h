@@ -844,6 +844,9 @@ struct Pcsx2Config
 			EnableEECache : 1;
 		bool
 			EnableFastmem : 1;
+		// Where fastmem cannot run, the EE recompiler still accesses the RAM without a call (arm64/DirectRam-arm64.h).
+		bool
+			EnableDirectRam : 1;
 		bool
 			PauseOnTLBMiss : 1;
 

@@ -8,6 +8,7 @@
 #include "vuaot/VuAotRegion.h"
 
 #include "microVU-arm64.h"
+#include "arm64/DirectRam-arm64.h"
 #include "arm64/RecCrashReport-arm64.h"
 
 #include "microVU_ProgCache-arm64.h"
@@ -2878,6 +2879,10 @@ static void mVUmacroEmitEpilogue()
 	{
 		armMoveAddressToReg(RSCRATCHADDR, &vtlb_private::vtlbdata.fastmem_base);
 		armAsm->Ldr(RFASTMEMBASE, a64::MemOperand(RSCRATCHADDR));
+	}
+	else if (CHECK_DIRECT_RAM)
+	{
+		armMoveAddressToReg(RFASTMEMBASE, eeMem->Main);
 	}
 }
 

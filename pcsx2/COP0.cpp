@@ -3,6 +3,10 @@
 
 #include "Common.h"
 #include "COP0.h"
+#ifdef ARCH_ARM64
+#include "arm64/DirectRam-arm64.h"
+#include "arm64/iR5900-arm64.h"
+#endif
 
 // Updates the CPU's mode of operation (either, Kernel, Supervisor, or User modes).
 // Currently the different modes are not implemented.
@@ -409,6 +413,15 @@ void WriteTLB(int i)
 	MapTLB(tlb[i], i);
 }
 
+// Recompiled code can rely on where the RAM is mapped (arm64/DirectRam-arm64.h).
+static void CheckRecompiledCode()
+{
+#ifdef ARCH_ARM64
+	if (Cpu == &recCpu && DirectRam::IsStale())
+		recResetAtEventTest();
+#endif
+}
+
 namespace R5900 {
 namespace Interpreter {
 namespace OpcodeImpl {
@@ -454,6 +467,7 @@ namespace COP0 {
 
 		UnmapTLB(tlb[j], j);
 		WriteTLB(j);
+		CheckRecompiledCode();
 	}
 
 	void TLBWR()
@@ -472,6 +486,7 @@ namespace COP0 {
 
 		UnmapTLB(tlb[j], j);
 		WriteTLB(j);
+		CheckRecompiledCode();
 	}
 
 	void TLBP()

@@ -5,6 +5,7 @@
 
 #include "arm64/iR5900-arm64.h"
 #include "arm64/AsmHelpers.h"
+#include "arm64/DirectRam-arm64.h"
 
 #include "Hw.h"
 #include "Memory.h"
@@ -152,8 +153,19 @@ void recBC0TL()
 
 REC_FUNC(TLBR);
 REC_FUNC(TLBP);
-REC_FUNC(TLBWI);
-REC_FUNC(TLBWR);
+
+// They end the block where the code relies on how the RAM is mapped (DirectRam-arm64.h), because they can discard it.
+#define REC_TLB_WRITE(f) \
+	void rec##f() \
+	{ \
+		if (CHECK_DIRECT_RAM && !g_recompilingDelaySlot) \
+			recBranchCall(Interp::f); \
+		else \
+			recCall(Interp::f); \
+	}
+
+REC_TLB_WRITE(TLBWI);
+REC_TLB_WRITE(TLBWR);
 
 // ERET and EI read and write only COP0 state, pc and the event schedule
 // (COP0.cpp), never a guest GPR, so the seam keeps the callee-saved pins in

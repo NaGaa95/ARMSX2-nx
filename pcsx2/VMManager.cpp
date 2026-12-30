@@ -6010,7 +6010,7 @@ void VMManager::WarnAboutUnsafeSettings()
 		append(ICON_FA_CIRCLE_EXCLAMATION,
 			TRANSLATE_SV("VMManager", "INTC Spin Detection is not enabled, this may reduce performance."));
 	}
-	if (!EmuConfig.Cpu.Recompiler.EnableFastmem)
+	if (!EmuConfig.Cpu.Recompiler.EnableFastmem && !EmuConfig.Cpu.Recompiler.EnableDirectRam)
 		append(ICON_FA_CIRCLE_EXCLAMATION, TRANSLATE_SV("VMManager", "Fastmem is not enabled, this will reduce performance."));
 	if (!EmuConfig.Speedhacks.vu1Instant)
 	{

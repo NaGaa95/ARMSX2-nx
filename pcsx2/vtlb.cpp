@@ -30,6 +30,7 @@
 #endif
 
 #if defined(ARCH_ARM64)
+#include "arm64/DirectRam-arm64.h"
 #include "arm64/RecCrashReport-arm64.h"
 #endif
 
@@ -1350,6 +1351,13 @@ bool vtlb_IsFaultingPC(u32 guest_pc)
 
 //virtual mappings
 //TODO: Add invalid paddr checks
+static void NoteMapping([[maybe_unused]] u32 vaddr)
+{
+#ifdef ARCH_ARM64
+	DirectRam::NoteMapping(vaddr);
+#endif
+}
+
 void vtlb_VMap(u32 vaddr, u32 paddr, u32 size)
 {
 	verify(0 == (vaddr & VTLB_PAGE_MASK));
@@ -1372,6 +1380,8 @@ void vtlb_VMap(u32 vaddr, u32 paddr, u32 size)
 				vtlb_RemoveFastmemMapping(current_vaddr);
 		}
 	}
+
+	NoteMapping(vaddr);
 
 	while (size > 0)
 	{
@@ -1423,6 +1433,8 @@ void vtlb_VMapBuffer(u32 vaddr, void* buffer, u32 size)
 		InvalidateOrderMapping();
 #endif
 
+	NoteMapping(vaddr);
+
 	uptr bu8 = (uptr)buffer;
 	while (size > 0)
 	{
@@ -1439,6 +1451,7 @@ void vtlb_VMapUnmap(u32 vaddr, u32 size)
 	verify(0 == (size & VTLB_PAGE_MASK) && size > 0);
 
 	vtlb_RemoveFastmemMappings(vaddr, size);
+	NoteMapping(vaddr);
 
 	while (size > 0)
 	{

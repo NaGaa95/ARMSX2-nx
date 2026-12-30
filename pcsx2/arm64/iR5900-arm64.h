@@ -667,7 +667,9 @@ bool recSuperblockIsContSite(u32 branch_pc);
 vixl::aarch64::Label* recSuperblockAddSideExit(u32 branch_target, bool need_delay_slot);
 
 // B.cond to an island whose body is emitted in the cold arena at block end.
-void recEmitColdIslandBranch(vixl::aarch64::Condition cond, std::function<void()> body);
+void recEmitColdIslandBranch(vixl::aarch64::Condition cond, std::function<void()> body, u32 skipped = 0);
+bool recAccessKeepsRegisters(u32 guest_pc);
+void recResetAtEventTest();
 // The same, taken when `rt` is zero.
 void recEmitColdIslandCbz(const vixl::aarch64::Register& rt, std::function<void()> body);
 

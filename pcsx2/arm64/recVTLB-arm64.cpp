@@ -12,8 +12,12 @@
 //
 // 2. Softmem (fallback): Inline VTLB page table lookup. Used when fastmem
 //    is disabled or when a PC has previously faulted (vtlb_IsFaultingPC).
+//
+// Where fastmem cannot run, DirectRam-arm64.h takes the place of the first:
+// the same emitters, with an inline check instead of the fault.
 
 #include "arm64/iR5900-arm64.h"
+#include "arm64/DirectRam-arm64.h"
 #include "arm64/AsmHelpers.h"
 #include "DebugTools/PineOrder.h"
 #include "vtlb.h"
@@ -220,6 +224,129 @@ namespace Interp = R5900::Interpreter::OpcodeImpl;
 //  Fastmem helpers
 // =====================================================================================================
 
+// Emits an access of the kinds DirectRam-arm64.h describes: a check, the access as one instruction, and out of line the
+// call that carries out an access the check refuses. `value` is the register that is read into or written from.
+static void emitDirectAccess(int addr_wreg, const a64::CPURegister& value, u32 bits, bool sign, bool is_load)
+{
+	using DirectRam::Miss;
+	const a64::Register addr = armWRegister(addr_wreg);
+	const u32 guest_pc = pc;
+
+	// (the few bytes around a constant address that the masked and the paired accesses can reach)
+	const u32 const_addr = GPR_IS_CONST1(_Rs_) ? g_cpuConstRegs[_Rs_].UL[0] + _Imm_ : 0;
+	const bool ram = DirectRam::GetAccess(pc) == DirectRam::Access::Ram;
+	const bool known = ram && const_addr >= 16 && const_addr < Ps2MemSize::MainRam - 16;
+
+	a64::MemOperand mem(RFASTMEMBASE, addr, a64::UXTW);
+	if (!ram)
+	{
+		armAsm->Lsr(RWSCRATCH, addr, VTLB_PAGE_BITS);
+		armMoveAddressToReg(RSCRATCHADDR, vtlbdata.vmap);
+		armAsm->Ldr(RXSCRATCH, a64::MemOperand(RSCRATCHADDR, RXSCRATCH, a64::LSL, 3));
+		armAsm->Adds(RXSCRATCH, RXSCRATCH, a64::Operand(addr, a64::UXTW));
+		mem = a64::MemOperand(RXSCRATCH);
+	}
+	else if (!known)
+	{
+		armAsm->Tst(addr, ~(Ps2MemSize::MainRam - 1));
+	}
+
+	if (!known)
+	{
+		Miss miss;
+		switch (bits)
+		{
+			case 8: miss = !is_load ? Miss::Write8 : sign ? Miss::Read8Signed : Miss::Read8; break;
+			case 16: miss = !is_load ? Miss::Write16 : sign ? Miss::Read16Signed : Miss::Read16; break;
+			case 32: miss = !is_load ? Miss::Write32 : sign ? Miss::Read32Signed : Miss::Read32; break;
+			case 64: miss = is_load ? Miss::Read64 : Miss::Write64; break;
+			default: miss = is_load ? Miss::Read128 : Miss::Write128; break;
+		}
+
+		// (it takes the place of the access, which is one instruction)
+		recEmitColdIslandBranch(ram ? a64::ne : a64::mi, [=]() {
+			const int code = value.GetCode();
+			if (addr_wreg != 9)
+				armAsm->Mov(a64::w9, armWRegister(addr_wreg));
+			if (!is_load && bits == 128 && code != static_cast<int>(RQSCRATCH.GetCode()))
+				armAsm->Mov(RQSCRATCH.V16B(), a64::QRegister(code).V16B());
+			else if (!is_load && bits != 128 && code != 10)
+				armAsm->Mov(a64::x10, armXRegister(code));
+			armAsm->Mov(RWSCRATCH, guest_pc);
+			armEmitCall(DirectRam::GetMissStub(miss));
+			if (!is_load)
+				return;
+			if (bits == 128)
+			{
+				if (code != static_cast<int>(RQSCRATCH.GetCode()))
+					armAsm->Mov(a64::QRegister(code).V16B(), RQSCRATCH.V16B());
+			}
+			else if (value.IsVRegister())
+				armAsm->Fmov(a64::SRegister(code), RWSCRATCH);
+			else
+				armAsm->Mov(armXRegister(code), RXSCRATCH);
+		}, a64::kInstructionSize);
+	}
+
+	const u8* const access = armGetCurrentCodePointer();
+	if (value.IsVRegister())
+	{
+		const a64::VRegister reg = (bits == 128) ? value.Q() : value.S();
+		if (is_load)
+			armAsm->Ldr(reg, mem);
+		else
+			armAsm->Str(reg, mem);
+	}
+	else
+	{
+		const a64::Register w = armWRegister(value.GetCode()), x = armXRegister(value.GetCode());
+		switch (bits)
+		{
+			case 8:
+				if (!is_load)
+					armAsm->Strb(w, mem);
+				else if (sign)
+					armAsm->Ldrsb(x, mem);
+				else
+					armAsm->Ldrb(w, mem);
+				break;
+			case 16:
+				if (!is_load)
+					armAsm->Strh(w, mem);
+				else if (sign)
+					armAsm->Ldrsh(x, mem);
+				else
+					armAsm->Ldrh(w, mem);
+				break;
+			case 32:
+				if (!is_load)
+					armAsm->Str(w, mem);
+				else if (sign)
+					armAsm->Ldrsw(x, mem);
+				else
+					armAsm->Ldr(w, mem);
+				break;
+			default:
+				if (is_load)
+					armAsm->Ldr(x, mem);
+				else
+					armAsm->Str(x, mem);
+				break;
+		}
+	}
+	pxAssertRel(armGetCurrentCodePointer() == access + a64::kInstructionSize, "a direct access is one instruction");
+}
+
+// Whether the access at guest_pc and the next one can be made as one that is not aligned.
+static bool canFuseAccesses(u32 guest_pc)
+{
+	const auto contiguous = [](u32 at) {
+		const DirectRam::Access access = DirectRam::GetAccess(at);
+		return access == DirectRam::Access::Fastmem || access == DirectRam::Access::Ram;
+	};
+	return recAccessKeepsRegisters(guest_pc) && contiguous(guest_pc) && contiguous(guest_pc + 4);
+}
+
 // Build bitmasks of currently allocated ARM64 GPR and NEON registers.
 // The backpatch thunk uses these to save/restore live registers around
 // the vtlb C call, preventing corruption of JIT register allocator state.
@@ -256,6 +383,12 @@ static void vtlbGetLiveRegisterMasks(u32& gpr_bitmask, u32& fpr_bitmask)
 // Result is in dest_reg after the load (or after backpatch thunk on fault).
 static void vtlbFastmemRead(int addr_wreg, int dest_reg, u32 bits, bool sign)
 {
+	if (!CHECK_FASTMEM)
+	{
+		emitDirectAccess(addr_wreg, armXRegister(dest_reg), bits, sign, true);
+		return;
+	}
+
 	u32 gpr_bitmask, fpr_bitmask;
 	vtlbGetLiveRegisterMasks(gpr_bitmask, fpr_bitmask);
 
@@ -295,6 +428,12 @@ static void vtlbFastmemRead(int addr_wreg, int dest_reg, u32 bits, bool sign)
 // Emit a single fastmem store instruction and register backpatch info.
 static void vtlbFastmemWrite(int addr_wreg, int value_reg, u32 bits)
 {
+	if (!CHECK_FASTMEM)
+	{
+		emitDirectAccess(addr_wreg, armXRegister(value_reg), bits, false, false);
+		return;
+	}
+
 	u32 gpr_bitmask, fpr_bitmask;
 	vtlbGetLiveRegisterMasks(gpr_bitmask, fpr_bitmask);
 
@@ -321,6 +460,12 @@ static void vtlbFastmemWrite(int addr_wreg, int value_reg, u32 bits)
 // there. Mirrors x86 PCSX2's alloc-callback MOVAPS pattern (ix86-32/recVTLB.cpp).
 static void vtlbFastmemRead128(int addr_wreg, int dest_qreg)
 {
+	if (!CHECK_FASTMEM)
+	{
+		emitDirectAccess(addr_wreg, a64::QRegister(dest_qreg), 128, false, true);
+		return;
+	}
+
 	u32 gpr_bitmask, fpr_bitmask;
 	vtlbGetLiveRegisterMasks(gpr_bitmask, fpr_bitmask);
 
@@ -340,6 +485,12 @@ static void vtlbFastmemRead128(int addr_wreg, int dest_qreg)
 // logic skips the load dest (RecStubs.cpp).
 static void vtlbFastmemReadFPR32(int addr_wreg, int dest_neonreg)
 {
+	if (!CHECK_FASTMEM)
+	{
+		emitDirectAccess(addr_wreg, a64::SRegister(dest_neonreg), 32, false, true);
+		return;
+	}
+
 	u32 gpr_bitmask, fpr_bitmask;
 	vtlbGetLiveRegisterMasks(gpr_bitmask, fpr_bitmask);
 
@@ -358,6 +509,12 @@ static void vtlbFastmemReadFPR32(int addr_wreg, int dest_neonreg)
 // slow path hands it to the C write handler.
 static void vtlbFastmemWrite128(int addr_wreg, int src_qreg)
 {
+	if (!CHECK_FASTMEM)
+	{
+		emitDirectAccess(addr_wreg, a64::QRegister(src_qreg), 128, false, false);
+		return;
+	}
+
 	u32 gpr_bitmask, fpr_bitmask;
 	vtlbGetLiveRegisterMasks(gpr_bitmask, fpr_bitmask);
 
@@ -606,7 +763,7 @@ static void recLoad(u32 bits, bool sign)
 		return;
 	}
 
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	unsigned addr_reg = 9;
 	if (useFastmem)
@@ -785,7 +942,7 @@ static void recStore(u32 bits)
 	if (recStoreConstPaddrMMIOShortcut(bits))
 		return;
 
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	if (useFastmem)
 	{
@@ -970,7 +1127,7 @@ static void vtlbSoftmemWrite128(int addr_wreg)
 
 void recLQ()
 {
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	// GE-14 fastmem path: load straight into an allocated NEONTYPE_GPRREG
 	// slot (x86 recLoadQuad's alloc-callback model) — the canonical
@@ -1015,7 +1172,7 @@ void recLQ()
 
 void recSQ()
 {
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	// GE-14 fastmem path: store from the allocator-resident quad (x86
 	// recStore's _allocGPRtoXMMreg(_Rt_, MODE_READ) model). The allocator
@@ -1065,7 +1222,7 @@ void recLWC1()
 	// On the fast path a single inline LDR off RFASTMEMBASE + backpatch,
 	// no iFlushCall and no vtlb C call. Softmem stays as the faulting-PC
 	// fallback.
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	if (useFastmem)
 	{
@@ -1122,7 +1279,7 @@ void recSWC1()
 
 	// Inline STR off RFASTMEMBASE + backpatch on the fast path, softmem
 	// fallback otherwise.
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	if (useFastmem)
 	{
@@ -1192,7 +1349,7 @@ static vixl::aarch64::Register eeUnalignedRtWriteHome()
 // callee-saved temp survives there too.
 static void recUnalignedWord(bool is_lwl)
 {
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	// Rs+imm into w9. Mirrors recLoad: form the address first, then flush.
 	recComputeAddr();
@@ -1294,7 +1451,7 @@ static void recUnalignedWord(bool is_lwl)
 // collapse to "store Rt" at that alignment.
 static void recUnalignedStoreWord(bool is_swl)
 {
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	recComputeAddr();
 	iFlushCall(FLUSH_VTLB);
@@ -1388,8 +1545,7 @@ static void recUnalignedLoadDouble(bool is_ldl)
 	// off faulting PCs (pc here, pc+4 = the partner) so the proven single-op
 	// backpatch path is taken whenever either previously faulted. A pair that loads
 	// into its own base is left alone: its second half loads from the new base.
-	if (!g_recompilingDelaySlot && CHECK_FASTMEM && _Rt_ != _Rs_ && pc < recCurrentBlockEndPC() &&
-		!vtlb_IsFaultingPC(pc) && !vtlb_IsFaultingPC(pc + 4))
+	if (!g_recompilingDelaySlot && _Rt_ != _Rs_ && pc < recCurrentBlockEndPC() && canFuseAccesses(pc))
 	{
 		const u32 partner = memRead32(pc);
 		const u32 partnerOp = partner >> 26;
@@ -1430,7 +1586,7 @@ static void recUnalignedLoadDouble(bool is_ldl)
 	}
 	// --- end fusion ----------------------------------------------------------
 
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	recComputeAddr();
 	iFlushCall(FLUSH_VTLB);
@@ -1529,8 +1685,7 @@ static void recUnalignedStoreDouble(bool is_sdl)
 	// partner's guest address. Gated off faulting PCs (pc here, pc+4 = the
 	// partner) so the proven single-op backpatch path is taken whenever either
 	// previously faulted. Mirrors the LDL/LDR load fusion above.
-	if (!g_recompilingDelaySlot && CHECK_FASTMEM && pc < recCurrentBlockEndPC() &&
-		!vtlb_IsFaultingPC(pc) && !vtlb_IsFaultingPC(pc + 4))
+	if (!g_recompilingDelaySlot && pc < recCurrentBlockEndPC() && canFuseAccesses(pc))
 	{
 		const u32 partner = memRead32(pc);
 		const u32 partnerOp = partner >> 26;
@@ -1572,7 +1727,7 @@ static void recUnalignedStoreDouble(bool is_sdl)
 	}
 	// --- end fusion ----------------------------------------------------------
 
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	// A pinned base with no offset is read after the flush, from the pin (the
 	// flush is what writes a dirty 128-bit copy back into it; see recLoad), and
@@ -1716,7 +1871,7 @@ void recLQC2()
 	// save/reload, runtime VPU_STAT check, and cycle accounting.
 	cop2EmitConditionalSync(false, _vu0FinishMicro);
 
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	// S4-3 fastmem path: no iFlushCall — the allocator (caller-saved scalar
 	// GPRs, FPRC, NEON quads/FPRs) rides through, matching the GE-14 recLQ
@@ -1751,7 +1906,7 @@ void recSQC2()
 	// EEINST-gated VU0 sync — see recLQC2 above.
 	cop2EmitConditionalSync(false, _vu0FinishMicro);
 
-	const bool useFastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+	const bool useFastmem = recAccessKeepsRegisters(pc);
 
 	// S4-3 fastmem path: no iFlushCall — see recLQC2. The source quad is
 	// read from VU0.VF[ft] memory into RQSCRATCH (q30, never allocator-
