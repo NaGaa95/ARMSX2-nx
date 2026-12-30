@@ -579,7 +579,11 @@ std::shared_ptr<InputBinding> InputManager::AddBinding(const std::string_view bi
 		std::optional<InputBindingKey> key = ParseInputBindingKey(chord_binding);
 		if (!key.has_value())
 		{
-			Console.WriteLn(fmt::format("Invalid binding: '{}'", binding));
+#ifdef __SWITCH__
+			// (the default hotkeys are for a keyboard, and every line of the log is a write to the card)
+			if (!binding.starts_with("Keyboard/"))
+#endif
+				Console.WriteLn(fmt::format("Invalid binding: '{}'", binding));
 			ibinding.reset();
 			break;
 		}
