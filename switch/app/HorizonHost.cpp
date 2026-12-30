@@ -390,7 +390,7 @@ void Host::OnVMStarting()
 void Host::OnVMStarted()
 {
 #if defined(__SWITCH2__)
-	if (!GetBaseBoolSettingValue("Switch", "KeepCpuBoost", true))
+	if (!GetBoolSettingValue("Switch", "KeepCpuBoost", false))
 		SetSwitchCpuBoostEnabled(false);
 #elif defined(ARMSX2_NX)
 	// The Switch's boost drops the GPU to 76.8 MHz: it lasts only while the game boots.

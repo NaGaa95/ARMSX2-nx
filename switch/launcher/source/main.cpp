@@ -3830,12 +3830,7 @@ static bool optVisible(const Opt &o) {
 }
 
 static void runSettings(int scr, const char *ctx) {
-  Screen base=launcherScreen(scr);
-  // CPU Boost is global only.
-  if(g_active!=&g_global && isCpuBoostOption(base.opts[0])){
-    ++base.opts;
-    --base.n;
-  }
+  const Screen base=launcherScreen(scr);
   const bool hideBootElf=(g_active==&g_global && std::any_of(base.opts,base.opts+base.n,isBootElfOption));
   std::vector<Opt> rows;
   Screen S=base;
@@ -5422,9 +5417,9 @@ static bool writeLaunchHandoff(const std::string &gamePath,const std::string &bo
 #endif
   std::vector<std::pair<std::string,std::string>> sections;
   for(const auto &entry:overrides.kv){
-    // A setting a screen shows (CPU Boost and the account are global only), or a clamping mode's switches.
+    // A setting a screen shows (the account is global only), or a clamping mode's switches.
     const bool setting=(settingsTableKey(entry.k)||clampSwitchKey(entry.k))&&emulatorSettingsKey(entry.k)&&
-                       entry.k!=CPU_BOOST_KEY&&!entry.k.starts_with("Achievements/");
+                       !entry.k.starts_with("Achievements/");
     if(!setting||entry.v.find_first_of("\r\n")!=std::string::npos)
       continue;
     const size_t slash=entry.k.rfind('/');
@@ -5453,7 +5448,7 @@ static bool prepareLaunch(const std::string &key,const std::string &gamePath,std
   const std::string bootElf=storeGet(overrides,BOOT_ELF_KEY,"");
 #ifdef __SWITCH2__
   storeSet(effective,CPU_BOOST_KEY,
-           !strcmp(storeGet(g_global,CPU_BOOST_KEY,"true"),"false")?"false":"true");
+           !strcmp(storeGet(g_global,CPU_BOOST_KEY,"false"),"true")?"true":"false");
 #endif
   applyGlobalRetroAchievementsSettings(effective);
   expandClampingModes(effective);

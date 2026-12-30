@@ -381,7 +381,7 @@ inline constexpr Opt S_audio[] = {
 // CPU Boost stays first: the launcher draws it as a card at the top of the page.
 inline constexpr Opt S_emu[] = {
 #ifdef __SWITCH2__
-  O_BOOT("CPU Boost", CPU_BOOST_KEY, C_bool, "true"),
+  O_BOOT("CPU Boost", CPU_BOOST_KEY, C_bool, "false"),
 #endif
   O_SUB("CPU emulation", SCR_CPU),
   O_SUB("Speed - Frame pacing", SCR_FRAMERATE),
