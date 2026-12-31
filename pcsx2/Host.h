@@ -85,8 +85,7 @@ namespace Host
 	bool RequestResetSettings(bool folders, bool core, bool controllers, bool hotkeys, bool ui);
 
 #ifdef ARMSX2_NX
-	// The current session's FastLoad state. Set on the VM thread.
-	bool IsSwitchCpuBoostEnabled();
+	// The CPU boost while a game boots. Set on the VM thread.
 	void SetSwitchCpuBoostEnabled(bool enabled);
 #ifndef __SWITCH2__
 	/// Sets the size that the Switch's picture has now, 1280x720 or 1920x1080, and the scale that keeps the overlay as large.

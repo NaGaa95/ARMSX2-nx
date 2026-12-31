@@ -607,7 +607,6 @@ static const SettingHelpEntry SETTING_HELP[] = {
   {"Wrapper/Language", "Launcher language",
    "Selects the language used by the launcher. System follows the language configured on the Switch. Game names, paths, server messages and user-entered text are never translated."},
 #ifdef __SWITCH2__
-  {CPU_BOOST_KEY, "Console clocks", "Keeps CPU boost active throughout the game. It raises the CPU clock and lowers the GPU clock. The quick menu can change it for the current session."},
   {DIRECT_RAM_KEY, "CPU emulation", "Lets the PS2's main CPU reach its memory directly instead of looking every address up. Turn it off only if a game misbehaves."},
   {GAMESHARE_SWAP_KEY, "GameShare",
    "Press Minus on a game to play it with another Nintendo Switch or Switch 2 console. Chooses which controller the other console plays: controller 2, or controller 1 while this console's controller becomes controller 2. The quick menu of either console can change it during play."},
@@ -3317,14 +3316,6 @@ static void runFileManager() {
   runFileBrowser({},BrowserMode::Manage);
 }
 
-static bool isCpuBoostOption([[maybe_unused]] const Opt &option) {
-#ifdef __SWITCH2__
-  return option.key && strcmp(option.key,CPU_BOOST_KEY)==0;
-#else
-  return false;
-#endif
-}
-
 static bool isBootElfOption(const Opt &option) {
   return option.key && strcmp(option.key,BOOT_ELF_KEY)==0;
 }
@@ -3481,11 +3472,6 @@ static ui::Row optionRow(const Opt &o) {
   if(isSwitchOption(o)){
     row.kind=ui::Row::Toggle;
     row.on=!strcmp(o.ch[choiceIdx(o)].label,"On");
-    if(isCpuBoostOption(o)){
-      row.kind=ui::Row::Card;
-      row.value=tr(row.on?"On":"Off");
-      row.detail=tr("Higher CPU clock, lower GPU clock");
-    }
     return row;
   }
   char value[256]; optValue(o,value,sizeof(value));
@@ -3606,7 +3592,7 @@ static const char *settingsScreenDescription(int screen) {
       return "Controls volume, synchronization, and buffering. Smaller buffers reduce audio delay but are less tolerant of uneven performance.";
     case SCR_EMU:
 #ifdef __SWITCH2__
-      return "CPU Boost, CPU emulation, speed, manual game fixes, game patches and cheats. In game, L + R + Plus opens the quick menu.";
+      return "CPU emulation, speed, manual game fixes, game patches and cheats. In game, L + R + Plus opens the quick menu.";
 #else
       return "The allowed CPU cores, CPU emulation, speed, manual game fixes, game patches and cheats. In game, L + R + Plus opens the quick menu.";
 #endif
@@ -3855,7 +3841,7 @@ static void runSettings(int scr, const char *ctx) {
   ui::List list;
   const auto row=[&](int index){ return optionRow(S.opts[index]); };
   const PageScope page([&]{
-    list.Layout(drawPageFrame(tr(S.title),ctx?ctx:""),S.n,{},g_rail!=nullptr,S.n&&isCpuBoostOption(S.opts[0]));
+    list.Layout(drawPageFrame(tr(S.title),ctx?ctx:""),S.n,{},g_rail!=nullptr);
     drawRows(list,sel,row);
   });
   for(;;){
@@ -5447,10 +5433,6 @@ static bool prepareLaunch(const std::string &key,const std::string &gamePath,std
     if(!overrides.kv.empty()) launcherLog("per-game settings: %s (%zu values)",profile.c_str(),overrides.kv.size());
   }
   const std::string bootElf=storeGet(overrides,BOOT_ELF_KEY,"");
-#ifdef __SWITCH2__
-  storeSet(effective,CPU_BOOST_KEY,
-           !strcmp(storeGet(g_global,CPU_BOOST_KEY,"false"),"true")?"true":"false");
-#endif
   applyGlobalRetroAchievementsSettings(effective);
   expandClampingModes(effective);
   expandClampingModes(overrides);

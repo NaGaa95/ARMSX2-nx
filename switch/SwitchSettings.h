@@ -11,7 +11,6 @@
 // core, and a clamping mode is three of PCSX2's switches (CLAMP_MODES).
 namespace SwitchSettings
 {
-inline constexpr char CPU_BOOST_KEY[] = "Switch/KeepCpuBoost";
 inline constexpr char DIRECT_RAM_KEY[] = "EmuCore/CPU/Recompiler/EnableDirectRam";
 
 // OT_STATUS: a line the launcher fills in (Lossless.dll installed or missing), no setting of its own.
@@ -379,11 +378,7 @@ inline constexpr Opt S_audio[] = {
            "SPU2/Output/OutputLatencyMinimal", "true"),
   O_BOOL("Lightweight audio mixing", "SPU2/Output/LightweightMode", "false"),
 };
-// CPU Boost stays first: the launcher draws it as a card at the top of the page.
 inline constexpr Opt S_emu[] = {
-#ifdef __SWITCH2__
-  O_BOOT("CPU Boost", CPU_BOOST_KEY, C_bool, "false"),
-#endif
   O_SUB("CPU emulation", SCR_CPU),
   O_SUB("Speed - Frame pacing", SCR_FRAMERATE),
   O_SUB("Manual game fixes", SCR_GAMEFIXES),

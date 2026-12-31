@@ -1089,9 +1089,6 @@ namespace
 			case TAB_GAME:
 				return GameRows();
 			case TAB_EMULATION:
-#ifdef __SWITCH2__
-				rows.push_back(ToggleRow("CPU Boost", Host::IsSwitchCpuBoostEnabled(), Host::SetSwitchCpuBoostEnabled));
-#endif
 				rows.push_back(Link("Frame generation", OpenFrameGeneration, FrameGenerationSummary()));
 				for (int screen : {SCR_CPU, SCR_FRAMERATE, SCR_GAMEFIXES})
 					rows.push_back(ScreenLink(screen));

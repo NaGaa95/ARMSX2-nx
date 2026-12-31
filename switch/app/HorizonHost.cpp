@@ -353,14 +353,9 @@ bool Host::InNoGUIMode()
 #ifdef ARMSX2_NX
 static std::atomic_bool s_cpu_boost_enabled{false};
 
-bool Host::IsSwitchCpuBoostEnabled()
-{
-	return s_cpu_boost_enabled.load(std::memory_order_acquire);
-}
-
 void Host::SetSwitchCpuBoostEnabled(bool enabled)
 {
-	if (IsSwitchCpuBoostEnabled() == enabled)
+	if (s_cpu_boost_enabled.load(std::memory_order_acquire) == enabled)
 		return;
 
 #ifdef __SWITCH2__
@@ -389,11 +384,8 @@ void Host::OnVMStarting()
 
 void Host::OnVMStarted()
 {
-#if defined(__SWITCH2__)
-	if (!GetBoolSettingValue("Switch", "KeepCpuBoost", false))
-		SetSwitchCpuBoostEnabled(false);
-#elif defined(ARMSX2_NX)
-	// The Switch's boost drops the GPU to 76.8 MHz: it lasts only while the game boots.
+#ifdef ARMSX2_NX
+	// The boost lowers the GPU clock: it lasts only while the game boots.
 	SetSwitchCpuBoostEnabled(false);
 #endif
 	INFO_LOG("Host: VM started");
