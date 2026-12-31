@@ -5,8 +5,12 @@
 
 #include "common/Pcsx2Types.h"
 
-// SaltyNX's FPS overlay (NX-FPS, which Status Monitor reads): the frame rate and the internal resolution. The Switch
-// only: the Switch 2 has no SaltyNX.
+#ifdef __SWITCH2__
+#include "nx2_fps.h"
+#endif
+
+// SaltyNX's FPS overlay (NX-FPS, which Status Monitor reads): the frame rate and the internal resolution. The Switch 2
+// has no SaltyNX: overlays read them from this program's memory (nx2_fps.h).
 namespace Horizon::SaltyNX
 {
 #ifndef __SWITCH2__
@@ -17,7 +21,11 @@ namespace Horizon::SaltyNX
 	void Frame(u32 width, u32 height, u8 api, u32 count = 1);
 #else
 	inline void Start() {}
-	inline void Stop() {}
-	inline void Frame(u32, u32, u8, u32 = 1) {}
+	inline void Stop() { nx2FpsStop(); }
+	inline void Frame(u32 width, u32 height, u8, u32 count = 1)
+	{
+		nx2FpsSetResolution(width, height, width, height);
+		nx2FpsFrame(count);
+	}
 #endif
 } // namespace Horizon::SaltyNX

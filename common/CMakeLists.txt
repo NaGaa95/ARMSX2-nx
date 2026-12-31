@@ -231,7 +231,9 @@ elseif(HORIZON)
 			${CMAKE_SOURCE_DIR}/switch/nx2/nx2_platform.c
 			${CMAKE_SOURCE_DIR}/switch/nx2/nx2_platform.h
 			${CMAKE_SOURCE_DIR}/switch/nx2/nx2_gameshare.c
-			${CMAKE_SOURCE_DIR}/switch/nx2/nx2_gameshare.h)
+			${CMAKE_SOURCE_DIR}/switch/nx2/nx2_gameshare.h
+			${CMAKE_SOURCE_DIR}/switch/nx2/nx2_fps.c
+			${CMAKE_SOURCE_DIR}/switch/nx2/nx2_fps.h)
 	endif()
 	target_compile_definitions(common PRIVATE _GNU_SOURCE)
 else()

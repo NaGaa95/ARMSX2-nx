@@ -70,7 +70,7 @@ SwitchMakoPostConfig SwitchLSFG_GetMakoPostConfig();
 void SwitchLSFG_SetStatus(bool available, bool high_rate, bool preparing = false);
 
 // Tracks how many generated frames were actually presented during the most recent EndPresentFrame
-// (used on Switch 1 so SaltyNX reports real + generated output FPS accurately).
+// (for the FPS that overlays show: real + generated ones).
 void SwitchLSFG_SetLastGeneratedCount(uint32_t count);
 uint32_t SwitchLSFG_TakeLastGeneratedCount();
 
