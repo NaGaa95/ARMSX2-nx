@@ -837,11 +837,7 @@ static void WritePack(State& s, std::unique_lock<std::mutex>& lock, Pack& p, Clo
 			ok = false;
 	}
 	if (ok && rewrite)
-	{
-		std::error_code ec;
-		fs::rename(Utf8Path(target), Utf8Path(path), ec);
-		ok = !ec;
-	}
+		ok = FileSystem::RenamePath(target.c_str(), path.c_str()); // (Horizon's rename replaces no file, this does)
 	else if (!ok && rewrite)
 	{
 		std::error_code ec;
@@ -1297,10 +1293,8 @@ ClearResult ClearVuAot(bool wholeCache)
 				if (!dropped)
 					continue;
 				const std::string tmp = p8 + ".tmp";
-				std::error_code sec;
-				if (FileSystem::WriteBinaryFile(tmp.c_str(), kept.data(), kept.size()))
-					fs::rename(Utf8Path(tmp), path, sec);
-				if (sec)
+				if (FileSystem::WriteBinaryFile(tmp.c_str(), kept.data(), kept.size()) &&
+					!FileSystem::RenamePath(tmp.c_str(), p8.c_str()))
 					continue;
 				result.files += dropped;
 				result.bytes += droppedBytes;
