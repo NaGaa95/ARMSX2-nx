@@ -137,7 +137,8 @@ namespace mVUChunkPack
 		return true;
 	}
 
-	static void Serialize(const microRegInfo& rootState, const mVUChunkBody& b, std::vector<u8>& out)
+	// `code`: where to read the body's code.
+	static void Serialize(const microRegInfo& rootState, const mVUChunkBody& b, const u8* code, std::vector<u8>& out)
 	{
 		out.clear();
 		Header h = {};
@@ -198,7 +199,7 @@ namespace mVUChunkPack
 		for (const mVUPersist::PersistFixup& f : b.fixups)
 			Put(out, f);
 		if (h.codeBytes)
-			out.insert(out.end(), b.code, b.code + h.codeBytes);
+			out.insert(out.end(), code, code + h.codeBytes);
 	}
 
 	// A record, checked and taken apart. Pointers are into the record's bytes.
@@ -518,14 +519,17 @@ static void mVUchunkPackSave(microVU& mVU, const microRegInfo& rootState, u64 ro
 	if (b.inPack || !mVUchunkPackOn(mVU))
 		return;
 	mVUChunkStore::Stats& st = s_mVUchunkStats;
-	if (!b.declined && (!b.packable || !mVUChunkPack::CodeIsSelfContained(b.code, b.codeBytes, b.fixups)))
+	// A plain body is saved before its compile is flushed. On kaiHEN the executable view is a copy, which has
+	// the code only after that: it is read from where it was written.
+	const u8* const code = b.declined ? nullptr : armGetWritableCodePtr(b.code);
+	if (!b.declined && (!b.packable || !mVUChunkPack::CodeIsSelfContained(code, b.codeBytes, b.fixups)))
 	{
 		st.packUnpackable++;
 		b.fixups = {};
 		return;
 	}
 	std::vector<u8>& bytes = mVU.chunkStore->scratchRecord;
-	mVUChunkPack::Serialize(rootState, b, bytes);
+	mVUChunkPack::Serialize(rootState, b, code, bytes);
 	b.fixups = {};
 	if (!mVUProgCache::StoreBody(1, rootHash, bytes.data(), bytes.size(), b.tiered))
 		return;
