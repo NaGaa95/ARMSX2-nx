@@ -791,6 +791,10 @@ bool GSDeviceDK::CreateDeviceObjects()
 	m_features.provoking_vertex_last = true; // dkRasterizerStateDefaults
 	m_features.sprite_edge_clamp = true;
 	m_features.sprite_ramp = true;
+#ifdef __SWITCH2__
+	// A shader that rounds the depth as the PS2 does draws every hidden pixel too.
+	m_features.no_ps2_z_quantization = true;
+#endif
 	// Block-compressed replacement textures
 	m_features.dxt_textures = true;
 	m_features.bptc_textures = true;
