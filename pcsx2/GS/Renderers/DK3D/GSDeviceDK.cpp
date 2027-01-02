@@ -2881,6 +2881,19 @@ void GSDeviceDK::DoCopyRect(GSTexture* sTex, GSTexture* dTex, const GSVector4i& 
 
 	g_perfmon.Put(GSPerfMon::TextureCopies, 1);
 
+#ifdef __SWITCH2__
+	// The copy engine takes three to four times as long as a draw for a large picture, and the GPU waits for it.
+	constexpr int MIN_DRAWN_COPY_PIXELS = 256 * 256;
+	if (width * height >= MIN_DRAWN_COPY_PIXELS && src != dst && !src->IsDepth() && dst->IsRenderTarget() && !dst->IsDepth() &&
+		src->GetDkFormat() == dst->GetDkFormat() && src->GetFormat() != GSTexture::Format::UInt16 && src->GetFormat() != GSTexture::Format::UInt32)
+	{
+		const GSVector4 src_rect = GSVector4(sr.left, sr.top, sr.left + width, sr.top + height) / GSVector4(src->GetSize()).xyxy();
+		const GSVector4 dst_rect(static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dx + width), static_cast<float>(dy + height));
+		DoStretchRectImpl(src, src_rect, dst, dst_rect, &m_copy_fsh, false);
+		return;
+	}
+#endif
+
 	BeginFrameIfNeeded();
 	// dkCmdBufCopyImage may reprogram 3D-engine state
 	InvalidateHWStateCache();
