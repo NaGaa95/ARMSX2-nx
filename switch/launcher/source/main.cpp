@@ -515,6 +515,14 @@ static bool populateMissingSettings() {
   return changed;
 }
 
+// "Skip duplicate frames" is on by default now, as in ARMSX2. A launcher.ini from before has the old default: changed once.
+static bool updateSkipDuplicateFrames() {
+  if(storeHas(g_global,"Wrapper/SkipDuplicateFramesUpdated")) return false;
+  storeSet(g_global,"EmuCore/GS/SkipDuplicateFrames","true");
+  storeSet(g_global,"Wrapper/SkipDuplicateFramesUpdated","true");
+  return true;
+}
+
 // Settings an older launcher showed that no screen has any more, out of launcher.ini and PCSX2.ini both: the cores go
 // back to their own defaults instead of keeping a value nobody can change.
 static bool dropRetiredSettings() {
@@ -6089,7 +6097,7 @@ int main(int argc, char **argv){
   struct stat configStat{};
   bool firstRun=stat(LAUNCHER_INI,&configStat)!=0;
   storeLoad(g_global,LAUNCHER_INI);
-  const bool settingsAdded=populateMissingSettings() | dropRetiredSettings();
+  const bool settingsAdded=populateMissingSettings() | updateSkipDuplicateFrames() | dropRetiredSettings();
   const bool settingsNormalized=normalizeLauncherTheme(g_global) | normalizeRetroAchievementsStore(g_global);
   storeLoad(g_titles,TITLES_INI);
   storeLoad(g_recent,RECENT_INI);

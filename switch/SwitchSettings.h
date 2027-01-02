@@ -575,7 +575,7 @@ inline constexpr Opt S_framerate[] = {
   O_BOOLG("Use VSync for timing", "EmuCore/GS/UseVSyncForTiming", "false",
           "EmuCore/GS/SyncToHostRefreshRate", "false"),
   O_CHOICE("Maximum frame latency", "EmuCore/GS/VsyncQueueSize", C_queue, "2"),
-  O_BOOL("Skip duplicate frames", "EmuCore/GS/SkipDuplicateFrames", "false"),
+  O_BOOL("Skip duplicate frames", "EmuCore/GS/SkipDuplicateFrames", "true"),
   O_BOOL("Advanced frame display", "EmuCore/GS/AdvancedFrameDisplay", "false"),
   O_SCALED_RANGE("Normal speed", "Framerate/NominalScalar", 10, 300, 1, "1", 100, "%"),
   O_SCALED_RANGE("Fast-forward speed", "Framerate/TurboScalar", 25, 400, 5, "2", 100, "%"),
